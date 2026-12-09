@@ -170,7 +170,9 @@ export const RankingsTable: FC<RankingsTableProps> = ({ params, rows }) => {
                     team={row.team}
                   >
                     <span className="block truncate text-xs text-muted-foreground">
-                      {row.position ?? "–"} - {row.team ?? "FA"}
+                      {row.position ?? "–"} -{" "}
+                      {(singleWeek ? (row.weekTeam ?? row.team) : row.team) ??
+                        "FA"}
                     </span>
                     {singleWeek && row.opponent ? (
                       <span className="block truncate text-xs text-faint">

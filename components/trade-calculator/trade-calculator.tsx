@@ -172,14 +172,18 @@ export const TradeCalculator: FC = () => {
     sides[key].map((player) => {
       const state = ranks[player.id]
       if (state?.status !== "ready") {
-        return { player, state, rank: null, value: null }
+        return { player, state, boardMissing: false, rank: null, value: null }
       }
-      const rank = state.ranks[board]
+      const entry = state.ranks[board]
+      if (!entry.available) {
+        return { player, state, boardMissing: true, rank: null, value: null }
+      }
       return {
         player,
         state,
-        rank,
-        value: rankValue(rank),
+        boardMissing: false,
+        rank: entry.rank,
+        value: rankValue(entry.rank),
       }
     })
 
@@ -189,6 +193,8 @@ export const TradeCalculator: FC = () => {
     (r) => r.state?.status !== "ready" && r.state?.status !== "error",
   )
   const anyError = all.some((r) => r.state?.status === "error")
+  const boardMissing = all.some((r) => r.boardMissing)
+  const boardLabel = FLOCK_LISTS.find((o) => o.value === board)?.label ?? board
   const bothFilled = rows.them.length > 0 && rows.me.length > 0
 
   const totalFor = (key: SideKey): number | null => {
@@ -211,14 +217,16 @@ export const TradeCalculator: FC = () => {
       ? (totals.them / (totals.them + totals.me)) * 100
       : 50
   const anyUnranked = all.some(
-    (r) => r.state?.status === "ready" && r.rank === null,
+    (r) => r.state?.status === "ready" && !r.boardMissing && r.rank === null,
   )
   const announcement =
     bothFilled && anyError
       ? "Some ranks couldn't be loaded. Use Retry on the affected player."
-      : bothFilled && !anyLoading && verdict
-        ? `${verdict.label} ${verdict.gap.toFixed(1)}% gap.`
-        : ""
+      : bothFilled && boardMissing
+        ? `${boardLabel} rankings aren't published yet.`
+        : bothFilled && !anyLoading && verdict
+          ? `${verdict.label} ${verdict.gap.toFixed(1)}% gap.`
+          : ""
   const segmentClass = (side: SideKey): string =>
     verdict && verdict.winner === side ? BAND_BG[verdict.band] : NEUTRAL_SEGMENT
 
@@ -276,6 +284,10 @@ export const TradeCalculator: FC = () => {
           <p className="text-sm text-muted-foreground">
             Some ranks couldn&apos;t be loaded. Use Retry on the affected
             player.
+          </p>
+        ) : boardMissing ? (
+          <p className="text-sm text-muted-foreground">
+            {boardLabel} rankings aren&apos;t published yet.
           </p>
         ) : anyLoading || !verdict ? (
           <p className="text-sm text-muted-foreground">Calculating…</p>

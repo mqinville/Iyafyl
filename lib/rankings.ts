@@ -75,8 +75,12 @@ export const FLOCK_LISTS: readonly {
   { value: "REDRAFT_SF", label: "Redraft SF", shortLabel: "Superflex" },
 ]
 
-// Average Flock rank per board for one player (null when unranked).
-export type TradeRankEntry = Record<FlockList, number | null>
+// One board for one player. A board is unavailable until it is published
+// (a flock_ranking_sets row); on a published board a null rank means the
+// player is unranked.
+export type BoardRank =
+  { available: false } | { available: true; rank: number | null }
+export type TradeRankEntry = Record<FlockList, BoardRank>
 export interface TradeRankResponse {
   ranks: TradeRankEntry
 }
@@ -208,12 +212,12 @@ export function parseRankingsParams(raw: RawParams): RankingsParams {
   }
 }
 
-// Builds a /rankings URL from current params plus a patch, leaving out values
-// equal to the defaults. Changing anything except the page resets to page 1.
-export function rankingsHref(
+// Applies a patch to the current params. Changing anything except the page
+// resets to page 1.
+export function patchRankingsParams(
   params: RankingsParams,
   patch: Partial<RankingsParams>,
-): string {
+): RankingsParams {
   const next: RankingsParams = { ...params, ...patch }
   const filterChanged = (Object.keys(patch) as (keyof RankingsParams)[]).some(
     (key) => key !== "page",
@@ -230,7 +234,16 @@ export function rankingsHref(
   if (patch.seasonType && patch.week === undefined) {
     next.week = null
   }
+  return next
+}
 
+// Builds a /rankings URL from current params plus a patch, leaving out values
+// equal to the defaults.
+export function rankingsHref(
+  params: RankingsParams,
+  patch: Partial<RankingsParams>,
+): string {
+  const next = patchRankingsParams(params, patch)
   const query = new URLSearchParams()
   if (next.position !== "ALL") {
     query.set("position", next.position)

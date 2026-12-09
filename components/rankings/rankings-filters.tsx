@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useTransition,
@@ -27,6 +28,7 @@ import {
   MIN_SEASON,
   POSITION_FILTERS,
   maxWeek,
+  patchRankingsParams,
   rankingsHref,
   type FlockList,
   type PlayerStatus,
@@ -77,27 +79,57 @@ export const RankingsFilters: FC<RankingsFiltersProps> = ({
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
+  // The live draft keeps what was typed, spaces included; only the URL query
+  // is trimmed.
   const [search, setSearch] = useState(params.search)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Latest navigation intent: the committed params plus every navigation
+  // started here that has not landed yet. Each change composes on this, not
+  // on the render that scheduled it.
+  const intent = useRef(params)
+  // Hrefs this component navigated to, oldest first, until the URL reaches
+  // them.
+  const sent = useRef<string[]>([])
+  const committed = rankingsHref(params, {})
 
-  // Follow the URL when it changes elsewhere (reset link, back button).
-  const [seenSearch, setSeenSearch] = useState(params.search)
-  if (seenSearch !== params.search) {
-    setSeenSearch(params.search)
-    setSearch(params.search)
+  const cancelSearch = () => {
+    clearTimeout(timer.current ?? undefined)
+    timer.current = null
   }
 
-  useEffect(() => {
-    return () => {
-      if (timer.current) {
-        clearTimeout(timer.current)
+  const onCommitted = useEffectEvent((href: string) => {
+    const index = sent.current.indexOf(href)
+    if (index >= 0) {
+      // Our own navigation landed. Leave the draft alone: it may already be
+      // ahead of the URL. Earlier navigations were superseded.
+      sent.current = sent.current.slice(index + 1)
+      if (sent.current.length === 0) {
+        intent.current = params
       }
+      return
     }
+    // Back, Reset or another link: the URL replaces the draft, and a pending
+    // search must not reapply the discarded query.
+    cancelSearch()
+    sent.current = []
+    intent.current = params
+    setSearch(params.search)
+  })
+
+  useEffect(() => {
+    onCommitted(committed)
+  }, [committed])
+
+  useEffect(() => {
+    return () => clearTimeout(timer.current ?? undefined)
   }, [])
 
   const go = (patch: Partial<RankingsParams>, replace = false) => {
+    const next = patchRankingsParams(intent.current, patch)
+    const href = rankingsHref(next, {})
+    intent.current = next
+    sent.current.push(href)
     startTransition(() => {
-      const href = rankingsHref(params, patch)
       if (replace) {
         router.replace(href)
       } else {
@@ -111,24 +143,22 @@ export const RankingsFilters: FC<RankingsFiltersProps> = ({
 
   const onFlockList = (value: FlockList) => {
     const next = flockCreators[value] ?? []
+    const creator = intent.current.flockCreator
     go({
       flockList: value,
-      flockCreator:
-        params.flockCreator !== null && next.includes(params.flockCreator)
-          ? params.flockCreator
-          : null,
+      flockCreator: creator !== null && next.includes(creator) ? creator : null,
     })
   }
 
   const onSearch = (event: ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value
     setSearch(value)
-    if (timer.current) {
-      clearTimeout(timer.current)
-    }
+    cancelSearch()
     timer.current = setTimeout(() => {
-      if (value.trim() !== params.search) {
-        go({ search: value.trim() }, true)
+      timer.current = null
+      const query = value.trim()
+      if (query !== intent.current.search) {
+        go({ search: query }, true)
       }
     }, SEARCH_DEBOUNCE_MS)
   }
@@ -146,6 +176,12 @@ export const RankingsFilters: FC<RankingsFiltersProps> = ({
               <Link
                 key={position}
                 href={rankingsHref(params, { position })}
+                onNavigate={(event) => {
+                  // Compose with any navigation still in flight; the href
+                  // stays for opening in a new tab.
+                  event.preventDefault()
+                  go({ position })
+                }}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   pillBase,

@@ -26,6 +26,8 @@ export type RankState =
 export interface SideRow {
   player: PickedPlayer
   state: RankState | undefined
+  // The selected board is not published; the row has no value.
+  boardMissing: boolean
   rank: number | null
   value: number | null
 }
@@ -99,7 +101,7 @@ export const TradeSide: FC<TradeSideProps> = ({
         </p>
       ) : (
         <ul className="divide-y divide-border">
-          {rows.map(({ player, state, rank, value }) => (
+          {rows.map(({ player, state, boardMissing, rank, value }) => (
             <li key={player.id} className="flex items-center gap-2 py-2">
               <div className="min-w-0 flex-1">
                 <PlayerNameButton
@@ -111,17 +113,17 @@ export const TradeSide: FC<TradeSideProps> = ({
                 >
                   <span className="block truncate text-xs text-muted-foreground">
                     {player.position ?? "—"} · {player.team ?? "FA"}
-                    {state?.status === "ready" ? (
-                      rank === null ? (
-                        " · Unranked"
-                      ) : (
-                        <>
-                          {" · "}
-                          <span className="sr-only">Rank </span>#
-                          {Math.round(rank)}
-                        </>
-                      )
-                    ) : null}
+                    {state?.status !== "ready" ? null : boardMissing ? (
+                      " · No board"
+                    ) : rank === null ? (
+                      " · Unranked"
+                    ) : (
+                      <>
+                        {" · "}
+                        <span className="sr-only">Rank </span>#
+                        {Math.round(rank)}
+                      </>
+                    )}
                   </span>
                 </PlayerNameButton>
               </div>
@@ -145,7 +147,12 @@ export const TradeSide: FC<TradeSideProps> = ({
                       : "font-semibold",
                   )}
                 >
-                  {value === null ? (
+                  {boardMissing ? (
+                    <>
+                      <span className="sr-only">No value</span>
+                      <span aria-hidden="true">—</span>
+                    </>
+                  ) : value === null ? (
                     <>
                       <span className="sr-only">Loading value</span>
                       <span aria-hidden="true">…</span>

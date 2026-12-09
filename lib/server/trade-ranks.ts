@@ -36,21 +36,34 @@ export async function getTradeRanks(id: string): Promise<TradeRanksOutcome> {
     return { status: "unauthorized" }
   }
 
-  const { data, error } = await supabase
-    .from("flock_rankings")
-    .select("list, average_rank")
-    .in("list", LISTS)
-    .eq("player_id", id)
-  if (error) {
-    console.error("Trade ranks lookup failed", error)
+  // Availability comes from the published sets, never from whether this
+  // player has a row.
+  const [sets, rankings] = await Promise.all([
+    supabase.from("flock_ranking_sets").select("list").in("list", LISTS),
+    supabase
+      .from("flock_rankings")
+      .select("list, average_rank")
+      .in("list", LISTS)
+      .eq("player_id", id),
+  ])
+  if (sets.error || rankings.error) {
+    console.error("Trade ranks lookup failed", sets.error ?? rankings.error)
     return { status: "unavailable" }
   }
 
-  const ranks: TradeRankEntry = { REDRAFT: null, REDRAFT_SF: null }
-  for (const row of data) {
+  const ranks: TradeRankEntry = {
+    REDRAFT: { available: false },
+    REDRAFT_SF: { available: false },
+  }
+  for (const set of sets.data) {
+    if (isFlockList(set.list)) {
+      ranks[set.list] = { available: true, rank: null }
+    }
+  }
+  for (const row of rankings.data) {
     const value = row.average_rank === null ? NaN : Number(row.average_rank)
     if (Number.isFinite(value) && isFlockList(row.list)) {
-      ranks[row.list] = value
+      ranks[row.list] = { available: true, rank: value }
     }
   }
   return { status: "ok", ranks }

@@ -532,6 +532,15 @@ export type Database = {
           player_id: string
         }[]
       }
+      publish_flock_list: {
+        Args: {
+          p_creators: Json
+          p_list: string
+          p_rankings: Json
+          p_set: Json
+        }
+        Returns: Json
+      }
       search_players: {
         Args: { lim?: number; q: string }
         Returns: {

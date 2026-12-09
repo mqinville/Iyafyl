@@ -1,6 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 
-import { upsertRows } from "@/data/shared/db"
 import type {
   Database,
   Json,
@@ -21,7 +20,6 @@ type RankingInsert = TablesInsert<"flock_rankings">
 type CreatorInsert = TablesInsert<"flock_creator_rankings">
 
 const CHUNK = 200
-const PAGE = 1000
 // Redraft lists hold ~370-390 players; far fewer means a bad response.
 const MIN_LIST_ROWS = 100
 
@@ -39,6 +37,8 @@ export interface TransformResult {
   draftPicks: number
   unmapped: string[]
   duplicates: string[]
+  /** Fallback guesses that collide with another row's id. */
+  ambiguous: string[]
 }
 
 export interface ListRows {
@@ -80,14 +80,21 @@ export function resolvePlayerId(
   return null
 }
 
-/** Drops draft picks, maps ids, and reports rows that cannot be mapped. */
+/**
+ * Drops draft picks, maps ids, and reports rows that cannot be mapped.
+ * Confirmed /players mappings win regardless of order; a fallback guess that
+ * collides with any other row is skipped, since a guess is never verified
+ * enough to replace or displace another identity.
+ */
 export function mapRows(
   rows: FlockRankingRow[],
   flockPlayers: FlockPlayers,
 ): TransformResult {
-  const mapped = new Map<string, MappedRow>()
+  const confirmed = new Map<string, MappedRow>()
+  const guesses = new Map<string, MappedRow[]>()
   const unmapped: string[] = []
   const duplicates: string[] = []
+  const ambiguous: string[] = []
   let draftPicks = 0
 
   for (const row of rows) {
@@ -100,16 +107,32 @@ export function mapRows(
       unmapped.push(`${row.playerName ?? "?"} (${row.playerId})`)
       continue
     }
-    if (mapped.has(resolved.id)) {
-      duplicates.push(`${row.playerName ?? "?"} -> ${resolved.id}`)
-    }
-    mapped.set(resolved.id, {
+    const item: MappedRow = {
       row,
       playerId: resolved.id,
       viaFallback: resolved.viaFallback,
-    })
+    }
+    if (resolved.viaFallback) {
+      guesses.set(resolved.id, [...(guesses.get(resolved.id) ?? []), item])
+      continue
+    }
+    if (confirmed.has(resolved.id)) {
+      duplicates.push(`${row.playerName ?? "?"} -> ${resolved.id}`)
+    }
+    confirmed.set(resolved.id, item)
   }
-  return { mapped: [...mapped.values()], draftPicks, unmapped, duplicates }
+
+  const mapped = [...confirmed.values()]
+  for (const [id, items] of guesses) {
+    if (confirmed.has(id) || items.length > 1) {
+      for (const { row } of items) {
+        ambiguous.push(`${row.playerName ?? "?"} (${row.playerId})`)
+      }
+    } else {
+      mapped.push(items[0])
+    }
+  }
+  return { mapped, draftPicks, unmapped, duplicates, ambiguous }
 }
 
 function creatorsIn(rows: FlockRankingRow[]): string[] {
@@ -313,117 +336,23 @@ export interface WriteCounts {
   deleted: number
 }
 
-/** Upserts set, consensus, creators; then removes rows no longer listed. */
+/**
+ * Replaces the list in one transaction (publish_flock_list): set, consensus
+ * and creator rows, minus rows no longer listed. On error nothing changes.
+ */
 export async function writeList(
   client: SupabaseClient<Database>,
   list: FlockList,
   rows: ListRows,
 ): Promise<WriteCounts> {
-  await upsertRows(client, "flock_ranking_sets", [rows.set], ["list"])
-  const rankings = await upsertRows(client, "flock_rankings", rows.rankings, [
-    "list",
-    "player_id",
-  ])
-  const creators = await upsertRows(
-    client,
-    "flock_creator_rankings",
-    rows.creators,
-    ["list", "creator", "player_id"],
-  )
-
-  const deleted = await deleteStale(client, list, rows)
-  return { upserted: rankings + creators, deleted }
-}
-
-async function deleteStale(
-  client: SupabaseClient<Database>,
-  list: FlockList,
-  rows: ListRows,
-): Promise<number> {
-  const keepPlayers = new Set(rows.rankings.map((r) => r.player_id))
-  const keepPairs = new Set(
-    rows.creators.map((c) => `${c.creator}\0${c.player_id}`),
-  )
-  let deleted = 0
-
-  // Consensus rows (creator rows cascade).
-  const stalePlayers: string[] = []
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await client
-      .from("flock_rankings")
-      .select("player_id")
-      .eq("list", list)
-      .order("player_id")
-      .range(from, from + PAGE - 1)
-    if (error) {
-      throw new Error(`Could not list flock_rankings: ${error.message}`)
-    }
-    for (const r of data) {
-      if (!keepPlayers.has(r.player_id)) {
-        stalePlayers.push(r.player_id)
-      }
-    }
-    if (data.length < PAGE) {
-      break
-    }
+  const { data, error } = await client.rpc("publish_flock_list", {
+    p_list: list,
+    p_set: rows.set as Json,
+    p_rankings: rows.rankings as Json,
+    p_creators: rows.creators as Json,
+  })
+  if (error) {
+    throw new Error(`Could not publish ${list}: ${error.message}`)
   }
-  for (let i = 0; i < stalePlayers.length; i += CHUNK) {
-    const { error } = await client
-      .from("flock_rankings")
-      .delete()
-      .eq("list", list)
-      .in("player_id", stalePlayers.slice(i, i + CHUNK))
-    if (error) {
-      throw new Error(`Could not delete flock_rankings: ${error.message}`)
-    }
-  }
-  deleted += stalePlayers.length
-
-  // Creator rows for pairs no longer present.
-  const stalePairs: { creator: string; player_id: string }[] = []
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await client
-      .from("flock_creator_rankings")
-      .select("creator, player_id")
-      .eq("list", list)
-      .order("creator")
-      .order("player_id")
-      .range(from, from + PAGE - 1)
-    if (error) {
-      throw new Error(`Could not list flock_creator_rankings: ${error.message}`)
-    }
-    for (const r of data) {
-      if (!keepPairs.has(`${r.creator}\0${r.player_id}`)) {
-        stalePairs.push(r)
-      }
-    }
-    if (data.length < PAGE) {
-      break
-    }
-  }
-  const byCreator = new Map<string, string[]>()
-  for (const pair of stalePairs) {
-    const ids = byCreator.get(pair.creator)
-    if (ids) {
-      ids.push(pair.player_id)
-    } else {
-      byCreator.set(pair.creator, [pair.player_id])
-    }
-  }
-  for (const [creator, ids] of byCreator) {
-    for (let i = 0; i < ids.length; i += CHUNK) {
-      const { error } = await client
-        .from("flock_creator_rankings")
-        .delete()
-        .eq("list", list)
-        .eq("creator", creator)
-        .in("player_id", ids.slice(i, i + CHUNK))
-      if (error) {
-        throw new Error(
-          `Could not delete flock_creator_rankings: ${error.message}`,
-        )
-      }
-    }
-  }
-  return deleted + stalePairs.length
+  return data as unknown as WriteCounts
 }

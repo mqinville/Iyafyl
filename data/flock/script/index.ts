@@ -18,8 +18,9 @@ import {
 const USAGE = `Usage: bun run data:flock [flags]
 
 Fetches Flock Fantasy redraft rankings (consensus and every creator) and
-upserts them into flock_ranking_sets, flock_rankings and
-flock_creator_rankings. Rows no longer in a list are deleted.
+publishes each list into flock_ranking_sets, flock_rankings and
+flock_creator_rankings in one transaction. Rows no longer in a list are
+deleted.
 
 Flags: --list REDRAFT|REDRAFT_SF (default: both),
        --dry-run (fetch and map, no writes; still reads public.players),
@@ -70,7 +71,7 @@ async function syncList(
 ): Promise<number> {
   const response = await fetchRankings(list)
   const fetchedAt = new Date().toISOString()
-  const { mapped, draftPicks, unmapped, duplicates } = mapRows(
+  const { mapped, draftPicks, unmapped, duplicates, ambiguous } = mapRows(
     response.data,
     flockPlayers,
   )
@@ -89,6 +90,11 @@ async function syncList(
   if (duplicates.length > 0) {
     console.log(
       `  ${duplicates.length} duplicate ids (last wins): ${preview(duplicates)}`,
+    )
+  }
+  if (ambiguous.length > 0) {
+    console.log(
+      `  skipped ${ambiguous.length} ambiguous fallback ids: ${preview(ambiguous)}`,
     )
   }
   if (skipped.length > 0) {
