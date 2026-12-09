@@ -11,10 +11,9 @@ import {
   type TradeRankResponse,
 } from "@/lib/rankings"
 import {
-  assetValue,
+  rankValue,
   sideTotal,
   tradeVerdict,
-  type TradeSettings,
   type VerdictBand,
 } from "@/lib/trade-value"
 import type { PlayerSearchResult } from "@/lib/types"
@@ -28,9 +27,6 @@ import {
 } from "./trade-side"
 
 type SideKey = "them" | "me"
-
-// Dynasty hooks in here: make `format` state and add dynasty rank lists.
-const SETTINGS: TradeSettings = { format: "redraft", tePremium: false }
 
 const BAND_TEXT: Record<VerdictBand, string> = {
   fair: "text-verdict-fair",
@@ -183,7 +179,7 @@ export const TradeCalculator: FC = () => {
         player,
         state,
         rank,
-        value: assetValue({ rank, position: player.position }, SETTINGS),
+        value: rankValue(rank),
       }
     })
 

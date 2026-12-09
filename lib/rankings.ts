@@ -21,40 +21,8 @@ export const LATEST_SEASON = 2026
 const MAX_PAGE = 1000
 const MAX_SEARCH_LENGTH = 50
 
-export type RankingStatKey =
-  | "gp"
-  | "pts_ppr"
-  | "pts_half_ppr"
-  | "pts_std"
-  | "rush_att"
-  | "rush_yd"
-  | "rush_td"
-  | "rec"
-  | "rec_tgt"
-  | "rec_yd"
-  | "rec_td"
-  | "pass_cmp"
-  | "pass_att"
-  | "pass_yd"
-  | "pass_td"
-  | "pass_int"
-  | "fgm"
-  | "fga"
-  | "xpm"
-  | "xpa"
-  | "sack"
-  | "def_int"
-  | "fum_rec"
-  | "def_td"
-  | "pts_allow"
-  | "flock_rank"
-  | "flock_pos_rank"
-  | "flock_tier"
-
-// Every key the player_rankings RPC accepts as p_sort.
-export type RankingSortKey = RankingStatKey | "full_name"
-
-const STAT_KEYS: readonly RankingStatKey[] = [
+// Stat columns returned by the player_rankings RPC.
+export const RANKING_STAT_KEYS = [
   "gp",
   "pts_ppr",
   "pts_half_ppr",
@@ -83,9 +51,12 @@ const STAT_KEYS: readonly RankingStatKey[] = [
   "flock_rank",
   "flock_pos_rank",
   "flock_tier",
-]
-export const RANKING_STAT_KEYS = STAT_KEYS
-const SORT_KEYS: readonly string[] = [...STAT_KEYS, "full_name"]
+] as const
+export type RankingStatKey = (typeof RANKING_STAT_KEYS)[number]
+
+// Every key the player_rankings RPC accepts as p_sort.
+export type RankingSortKey = RankingStatKey | "full_name"
+const SORT_KEYS: readonly string[] = [...RANKING_STAT_KEYS, "full_name"]
 
 export type SortDirection = "asc" | "desc"
 export type PlayerStatus = "active" | "inactive"

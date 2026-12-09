@@ -368,14 +368,14 @@ export const PlayerSearch: FC<PlayerSearchProps> = ({
           >
             <X aria-hidden="true" className="size-4" />
           </button>
-        ) : (
+        ) : shortcut ? (
           <kbd
             aria-hidden="true"
             className="pointer-events-none absolute top-1/2 right-2.5 hidden size-5 -translate-y-1/2 items-center justify-center rounded border border-border font-mono text-xs text-faint xl:inline-flex"
           >
             /
           </kbd>
-        )}
+        ) : null}
       </div>
       {showPanel ? (
         <div

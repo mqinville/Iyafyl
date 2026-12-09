@@ -403,10 +403,12 @@ async function deleteStale(
   }
   const byCreator = new Map<string, string[]>()
   for (const pair of stalePairs) {
-    byCreator.set(pair.creator, [
-      ...(byCreator.get(pair.creator) ?? []),
-      pair.player_id,
-    ])
+    const ids = byCreator.get(pair.creator)
+    if (ids) {
+      ids.push(pair.player_id)
+    } else {
+      byCreator.set(pair.creator, [pair.player_id])
+    }
   }
   for (const [creator, ids] of byCreator) {
     for (let i = 0; i < ids.length; i += CHUNK) {
