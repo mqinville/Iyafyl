@@ -4,6 +4,7 @@ import {
   Dash,
   formatDecimal,
   numCell,
+  statTint,
 } from "@/components/player-card/game-log-table"
 import { SortLink } from "@/components/rankings/sort-link"
 import { PlayerNameButton } from "@/components/rankings/player-name-button"
@@ -21,6 +22,7 @@ import {
   rankingsColumnsFor,
   RANKINGS_PAGE_SIZE,
   type RankingSortKey,
+  type RankingStatKey,
   type RankingsParams,
 } from "@/lib/rankings"
 import type { RankingRow } from "@/lib/server/rankings"
@@ -183,20 +185,28 @@ export const RankingsTable: FC<RankingsTableProps> = ({ params, rows }) => {
                 {row.gp}
               </TableCell>
               {groups.map((group) =>
-                group.columns.map((column, i) => (
-                  <TableCell
-                    key={`${group.label}-${column.key}`}
-                    className={cn(
-                      numCell,
-                      i === 0 && "border-l border-border",
-                      column.key === points && "bg-muted font-semibold",
-                    )}
-                  >
-                    {formatStat(
-                      row.stats[column.key as keyof RankingRow["stats"]],
-                    )}
-                  </TableCell>
-                )),
+                group.columns.map((column, i) => {
+                  const key = column.key as RankingStatKey
+                  // Fantasy points keep the neutral highlight, as on Sleeper.
+                  const tint =
+                    key === points
+                      ? null
+                      : statTint(row.percentiles[key], column.lowerIsBetter)
+                  return (
+                    <TableCell
+                      key={`${group.label}-${column.key}`}
+                      style={tint?.style}
+                      className={cn(
+                        numCell,
+                        i === 0 && "border-l border-border",
+                        key === points && "bg-muted font-semibold",
+                        tint?.className,
+                      )}
+                    >
+                      {formatStat(row.stats[key])}
+                    </TableCell>
+                  )
+                }),
               )}
             </TableRow>
           ))}

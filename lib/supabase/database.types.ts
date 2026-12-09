@@ -450,6 +450,15 @@ export type Database = {
     }
     Functions: {
       normalize_player_name: { Args: { name: string }; Returns: string }
+      player_game_log_percentiles: {
+        Args: { p_keys: string[]; p_player_id: string; p_rate_keys?: string[] }
+        Returns: {
+          percentiles: Json
+          season: number
+          season_type: string
+          week: number
+        }[]
+      }
       player_rankings: {
         Args: {
           lim?: number
@@ -507,6 +516,20 @@ export type Database = {
           week_team: string
           xpa: number
           xpm: number
+        }[]
+      }
+      player_stat_percentiles: {
+        Args: {
+          p_flock_creator?: string
+          p_flock_list?: string
+          p_player_ids: string[]
+          p_season: number
+          p_season_type?: string
+          p_week?: number
+        }
+        Returns: {
+          percentiles: Json
+          player_id: string
         }[]
       }
       search_players: {

@@ -287,13 +287,24 @@ function fantasyGroup(scoring: ScoringFormat): StatGroup {
 const FLOCK_GROUP: StatGroup = {
   label: "FLOCK",
   columns: [
-    { key: "flock_rank", label: "RANK", title: "Flock rank" },
+    {
+      key: "flock_rank",
+      label: "RANK",
+      title: "Flock rank",
+      lowerIsBetter: true,
+    },
     {
       key: "flock_pos_rank",
       label: "POS RK",
       title: "Flock positional rank",
+      lowerIsBetter: true,
     },
-    { key: "flock_tier", label: "TIER", title: "Flock tier" },
+    {
+      key: "flock_tier",
+      label: "TIER",
+      title: "Flock tier",
+      lowerIsBetter: true,
+    },
   ],
 }
 
@@ -343,7 +354,12 @@ const DEFENSE_GROUP: StatGroup = {
     { key: "def_int", label: "INT", title: "Interceptions" },
     { key: "fum_rec", label: "FR", title: "Fumble recoveries" },
     { key: "def_td", label: "TD", title: "Defensive touchdowns" },
-    { key: "pts_allow", label: "PA", title: "Points allowed" },
+    {
+      key: "pts_allow",
+      label: "PA",
+      title: "Points allowed",
+      lowerIsBetter: true,
+    },
   ],
 }
 

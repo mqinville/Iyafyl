@@ -26,6 +26,9 @@ export interface RankingRow {
   weekTeam: string | null
   // Indexed by column key; null when the source has no value.
   stats: Record<RankingStatKey, number | null>
+  // Positional percentile per column (1 = highest value); a missing key means
+  // the cell is not colored.
+  percentiles: Partial<Record<RankingStatKey, number>>
 }
 
 export type RankingsOutcome =
@@ -101,6 +104,12 @@ export async function getPlayerRankings(
     return { status: "unavailable" }
   }
 
+  const percentiles = await getStatPercentiles(
+    supabase,
+    params,
+    data.map((row) => row.player_id),
+  )
+
   const rows = data.map((row): RankingRow => {
     const record: Record<string, unknown> = row
     const stats = {} as Record<RankingStatKey, number | null>
@@ -124,6 +133,7 @@ export async function getPlayerRankings(
       isHome: row.is_home ?? null,
       weekTeam: row.week_team ?? null,
       stats,
+      percentiles: percentiles.get(row.player_id) ?? {},
     }
   })
 
@@ -132,6 +142,42 @@ export async function getPlayerRankings(
     rows,
     total: toNumber(data[0]?.total_count) ?? 0,
   }
+}
+
+// Colors are an enhancement: on failure the table still renders, uncolored.
+async function getStatPercentiles(
+  supabase: SupabaseServerClient,
+  params: RankingsParams,
+  playerIds: string[],
+): Promise<Map<string, Partial<Record<RankingStatKey, number>>>> {
+  const byPlayer = new Map<string, Partial<Record<RankingStatKey, number>>>()
+  if (playerIds.length === 0) {
+    return byPlayer
+  }
+  const { data, error } = await supabase.rpc("player_stat_percentiles", {
+    p_season: params.season,
+    p_player_ids: playerIds,
+    p_week: params.week ?? undefined,
+    p_season_type: params.seasonType,
+    p_flock_list: params.flockList,
+    p_flock_creator: params.flockCreator ?? undefined,
+  })
+  if (error) {
+    console.error("Player stat percentiles failed", error)
+    return byPlayer
+  }
+  for (const row of data) {
+    const raw = row.percentiles as Record<string, unknown> | null
+    const percentiles: Partial<Record<RankingStatKey, number>> = {}
+    for (const key of RANKING_STAT_KEYS) {
+      const value = toNumber(raw?.[key])
+      if (value !== null) {
+        percentiles[key] = value
+      }
+    }
+    byPlayer.set(row.player_id, percentiles)
+  }
+  return byPlayer
 }
 
 export interface FlockRankingSet {
