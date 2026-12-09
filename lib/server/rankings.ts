@@ -86,7 +86,7 @@ export async function getPlayerRankings(
     p_season_type: params.seasonType,
     p_positions: positions,
     p_exclude_positions: excludePositions,
-    p_active: params.status === "active",
+    p_status: params.status,
     p_search: params.search === "" ? undefined : params.search,
     p_sort: params.sort,
     p_dir: params.dir,

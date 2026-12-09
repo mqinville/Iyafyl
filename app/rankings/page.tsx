@@ -135,8 +135,8 @@ export default async function RankingsPage({
               })}
             </p>
             <p>
-              – means not ranked. Flock ranks kickers and defenses on a separate
-              list, shown in POS RK.
+              – means no value (not ranked, or no games in this period). Flock
+              ranks kickers and defenses on a separate list, shown in POS RK.
             </p>
           </div>
         ) : null}

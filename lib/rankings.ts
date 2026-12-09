@@ -59,7 +59,8 @@ export type RankingSortKey = RankingStatKey | "full_name"
 const SORT_KEYS: readonly string[] = [...RANKING_STAT_KEYS, "full_name"]
 
 export type SortDirection = "asc" | "desc"
-export type PlayerStatus = "active" | "inactive"
+// Mirrors p_status in the player_rankings RPC; "all" is the default.
+export type PlayerStatus = "all" | "active" | "inactive"
 
 // Mirrors FLOCK_LISTS in data/flock/script/flock-api.ts and the list check
 // constraint plus the player_rankings validation in
@@ -114,6 +115,7 @@ export interface RankingsParams {
 }
 
 const SCORINGS: readonly ScoringFormat[] = ["ppr", "half_ppr", "std"]
+const STATUSES: readonly PlayerStatus[] = ["all", "active", "inactive"]
 
 export function pointsKey(scoring: ScoringFormat): RankingStatKey {
   if (scoring === "std") {
@@ -195,7 +197,7 @@ export function parseRankingsParams(raw: RawParams): RankingsParams {
     season,
     week,
     seasonType,
-    status: first(raw, "status") === "inactive" ? "inactive" : "active",
+    status: STATUSES.find((s) => s === first(raw, "status")) ?? "all",
     scoring,
     sort: resolvedSort,
     dir,
@@ -245,7 +247,7 @@ export function rankingsHref(
   if (next.week !== null) {
     query.set("week", String(next.week))
   }
-  if (next.status !== "active") {
+  if (next.status !== "all") {
     query.set("status", next.status)
   }
   if (next.scoring !== DEFAULT_SCORING) {

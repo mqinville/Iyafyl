@@ -49,6 +49,7 @@ const SCORING_OPTIONS: { value: ScoringFormat; label: string }[] = [
 ]
 
 const STATUS_OPTIONS: { value: PlayerStatus; label: string }[] = [
+  { value: "all", label: "All" },
   { value: "active", label: "Active" },
   { value: "inactive", label: "Inactive" },
 ]

@@ -454,7 +454,6 @@ export type Database = {
         Args: {
           lim?: number
           off?: number
-          p_active?: boolean
           p_dir?: string
           p_exclude_positions?: boolean
           p_flock_creator?: string
@@ -465,6 +464,7 @@ export type Database = {
           p_season: number
           p_season_type?: string
           p_sort?: string
+          p_status?: string
           p_week?: number
         }
         Returns: {
