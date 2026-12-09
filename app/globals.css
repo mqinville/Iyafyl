@@ -47,6 +47,12 @@
   --color-stripe-a: var(--stripe-a);
   --color-stripe-b: var(--stripe-b);
 
+  /* Trade verdict severity scale (ours, not from the handoff) */
+  --color-verdict-fair: var(--verdict-fair);
+  --color-verdict-slight: var(--verdict-slight);
+  --color-verdict-clear: var(--verdict-clear);
+  --color-verdict-robbery: var(--verdict-robbery);
+
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-mono-stack);
   --font-display: var(--font-barlow-condensed), "Arial Narrow", sans-serif;
@@ -91,6 +97,17 @@
   --brand-text: #b4501a;
   --stripe-a: #ece6d8;
   --stripe-b: #e6dfcf;
+
+  /* Verdict colors are ours, not from the handoff; all >= 5.3:1 on --card */
+  --verdict-fair: #1f6b3a;
+  --verdict-slight: #7a5200;
+  --verdict-clear: #a8430c;
+  --verdict-robbery: #b3261e;
+
+  /* Rankings stat cells blend bad -> good (via olive) by positional score */
+  --stat-good: oklch(0.62 0.15 145);
+  --stat-bad: oklch(0.6 0.19 25);
+  --stat-tint-alpha: 32%;
 }
 
 .dark {
@@ -126,6 +143,16 @@
   --brand-text: #ec8a43;
   --stripe-a: #1b1a18;
   --stripe-b: #171614;
+
+  /* Verdict colors are ours, not from the handoff; all >= 7:1 on --card */
+  --verdict-fair: #5fc47f;
+  --verdict-slight: #e6c34a;
+  --verdict-clear: #f0894a;
+  --verdict-robbery: #f27a72;
+
+  --stat-good: oklch(0.68 0.14 150);
+  --stat-bad: oklch(0.64 0.17 20);
+  --stat-tint-alpha: 30%;
 }
 
 @layer base {
@@ -174,6 +201,20 @@
       135deg,
       var(--stripe-a) 0 8px,
       var(--stripe-b) 8px 16px
+    );
+  }
+
+  /* Rankings stat cell; --stat-score is 0 (worst) to 1 (best) */
+  .stat-tint {
+    background-color: color-mix(
+      in oklch,
+      color-mix(
+          in oklch,
+          var(--stat-good) calc(var(--stat-score) * 100%),
+          var(--stat-bad)
+        )
+        var(--stat-tint-alpha),
+      transparent
     );
   }
 }

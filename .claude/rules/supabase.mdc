@@ -1,0 +1,64 @@
+---
+description: Supabase setup and workflow — local CLI stack for dev, hosted free project for prod, schema only via migrations, clients in lib/supabase
+globs: supabase/**, lib/supabase/**, proxy.ts, .env.local.example
+alwaysApply: false
+---
+
+# Supabase
+
+Supabase is the single backend provider (auth first, then Sleeper data ingestion). **Policy:** Supabase is the single backend provider. When a feature needs a backend service (auth, database, storage, scheduled jobs, edge functions, email), use Supabase's offering before adding another provider or library.
+
+Two environments, one schema:
+
+| | Local | Production |
+|---|---|---|
+| Runs | `supabase start` (Docker) | Hosted free-tier project |
+| Used for | All development and testing | The deployed site |
+| Auth emails | Captured by the local mail UI (`supabase status` prints its URL) | Real delivery; needs custom SMTP before real signups |
+| Schema | `supabase db reset` replays `supabase/migrations` + `seed.sql` | `supabase db push` applies unapplied migrations |
+
+## Schema changes
+
+- Change the schema **only** through migrations in `supabase/migrations/`. Never edit tables, policies or functions in the hosted dashboard. The two databases drift.
+- Loop: `supabase migration new <name>` → write SQL → `supabase migration up --local` (applies only new migrations) → test → `bun run db:types` → commit migration and types together → `supabase db push` (after `supabase link --project-ref <ref>`, once per machine). Don't `supabase db reset` a populated local stack: it wipes about 600k ingested Sleeper rows and the Flock tables.
+- Tests: pgTAP files in `supabase/tests/database/` (`bun run test:db`). Each wraps its fixtures in `begin … rollback`, so it is safe on the populated stack.
+- `supabase/seed.sql` is local only. `db push` never applies it.
+- Every new table in `public`: `enable row level security`, explicit `revoke`/`grant` for `anon` and `authenticated`, and policies written with `to <role>` and `(select auth.uid())`. Use column-level `grant update (...)` when a role may change only some columns (see `profiles.sleeper_user_id`, which is admin-set).
+- Functions: `set search_path = ''` and fully qualified names. `security definer` only when needed (for example, triggers on `auth.users`), with `revoke execute` from `public, anon, authenticated`.
+
+## Auth flow
+
+- Email + password. Sign-in/sign-up run in the server action `authAction` in `lib/server/auth-actions.ts`; `signOutAction` signs out. Success calls `revalidatePath("/", "layout")` then `redirect()` (never inside try/catch).
+- Email confirmations are on in both environments. The template `supabase/templates/confirmation.html` links to `{{ .SiteURL }}/auth/confirm?token_hash=...&type=email&next=/`; `app/auth/confirm/route.ts` calls `verifyOtp` (with `next` restricted to same-origin paths) and sends failures to `/auth/error`.
+- Branch on `error.code`, never `error.message`.
+- Sign-up shows the same neutral "check your email" message whether or not the email already has an account (no session means confirm needed; `identities: []` means existing user). The UI never reveals account existence. (Supabase still re-sends a confirmation to an unconfirmed address and sends nothing for a confirmed one; `max_frequency = "60s"` throttles resends.)
+- Password policy: 8+ characters plus `letters_digits`. Keep `config.toml`, the client `validate()` in `lib/auth.ts` and production identical.
+
+## Auth config sync
+
+`supabase/config.toml` `[auth]` settings (`site_url`, `additional_redirect_urls`, password policy, email settings) apply to the local stack. After `supabase link`, `supabase config push` syncs them to the hosted project; review the diff first. SMTP credentials stay in the dashboard.
+
+## Clients (`lib/supabase/`)
+
+Pick the client by where the code runs. Every helper returns `null` (or no-ops) when its env vars are unset, so the app still builds and runs without Supabase, like `LEAGUE_ID`. Callers handle `null`.
+
+- `server.ts`: `await createClient()` for Server Components, server actions and route handlers. `server-only`. Its cookie `setAll` swallows errors in Server Components, because the proxy refreshes the session.
+- `client.ts`: `createClient()` for `"use client"` components only.
+- `admin.ts`: `createAdminClient()` with `SUPABASE_SECRET_KEY`. **Bypasses RLS.** Only for trusted server jobs such as Sleeper ingestion. Never import it into client code or user-triggered paths without your own authorization check.
+- `proxy.ts`: `updateSession()`, called by the root `proxy.ts` (Next 16's renamed middleware). It calls `auth.getClaims()` right after creating the client (put nothing in between) and applies the cache `headers` from `setAll` to the response so CDNs never cache a `Set-Cookie`. Signed-out page requests redirect to `/login`; signed-out `/api/*` requests get a 401 `{ error: "unauthorized" }` instead, so client `fetch` calls never receive login HTML.
+- `env.ts`: `getSupabaseEnv()`. Access `process.env.NEXT_PUBLIC_*` literally so Next inlines it.
+- `database.types.ts`: generated by `bun run db:types` from the local DB. Never hand-edit it after the first generation; pass `Database` as the client generic.
+
+In server code, use `auth.getClaims()` (verifies the JWT) to identify the user. Don't trust `getSession()`.
+
+## Env vars
+
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`), and `SUPABASE_SECRET_KEY` (`sb_secret_…`, server-only, never `NEXT_PUBLIC_`). Local values come from `supabase status`; production values from the dashboard (Project Settings → API Keys). Real values go in the gitignored `.env.local`. Keep `.env.local.example` in sync.
+
+## Free plan constraints
+
+The free plan allows 2 active projects and 500 MB of database. A project pauses after about 1 week with little database activity; the scheduled Sleeper sync keeps it active. Backups can't be downloaded, so git (migrations + `lib/league.ts`) is the recovery path, and Sleeper data can always be re-ingested.
+
+## Sandbox notes
+
+The Supabase CLI writes telemetry to `~/.supabase`. In the sandbox, prefix it with `HOME="$TMPDIR"`. `supabase start`/`db reset` need Docker and local port binding, so ask the user to run them (`! supabase start`) when they're blocked.

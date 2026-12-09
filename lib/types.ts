@@ -90,6 +90,9 @@ export interface PlayerGameLog {
   ptsHalfPpr: number | null
   ptsPpr: number | null
   stats: Record<string, number> | null
+  // Per stat key (plus "snp_pct"): percentile among same-position players who
+  // played that week, 1 = highest value. Null when not computed.
+  percentiles: Record<string, number> | null
 }
 
 // Team schedule for the latest season; fills weeks without a log row.
