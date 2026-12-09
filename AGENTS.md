@@ -18,3 +18,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## Backend
 
 Supabase is the single backend provider: when a feature needs a backend service (auth, database, storage, scheduled jobs, edge functions, email), use Supabase's offering before adding another provider or library.
+
+## Project docs
+
+`CLAUDE.md` holds the architecture, commands and conventions. Path-scoped notes for each subsystem (Supabase workflow, data ingestion, Flock rankings, `/rankings`, `/trade-calculator`, player search, markup and style) live in `.claude/rules/*.mdc`; read the matching file before changing that area. Never `supabase db reset` the populated local stack; apply new migrations with `supabase migration up --local`.

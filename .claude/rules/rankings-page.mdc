@@ -1,0 +1,86 @@
+---
+description: /rankings page — URL state, filters (search debounce and navigation intent), the player_rankings and percentile RPCs, stat cell colors, single-week rows
+globs: app/rankings/**, components/rankings/**, lib/rankings.ts, lib/server/rankings.ts, supabase/migrations/*player_rankings*.sql, supabase/migrations/*percentiles*.sql, supabase/migrations/*snap_share*.sql
+alwaysApply: false
+---
+
+# Player rankings (`/rankings`)
+
+A sortable, paged table of every player's fantasy and box-score stats for a
+season or a single week, with Flock rank columns. Signed-in only. The Flock
+side (tables, import, list and creator params) is in `flock-rankings.mdc`.
+
+## Flow
+
+```
+app/rankings/page.tsx (server)
+  parseRankingsParams(searchParams)          lib/rankings.ts
+  getFlockRankingSets()                      lib/server/rankings.ts
+  getPlayerRankings(params)                  → rpc player_rankings
+                                             → rpc player_stat_percentiles
+  <RankingsFilters> (client)                 components/rankings/rankings-filters.tsx
+  <RankingsTable>  (server)                  components/rankings/rankings-table.tsx
+```
+
+- **All state is in the URL.** `parseRankingsParams` validates and clamps it;
+  `rankingsHref(params, patch)` builds a canonical URL that leaves out
+  defaults. `patchRankingsParams` applies a patch (any change but `page`
+  resets to page 1; a scoring change follows a points sort; a season-type
+  change clears the week). Keep `rankingsHref(parse(url), {})` canonical: the
+  filters rely on it to recognise their own navigations.
+- `LATEST_SEASON` in `lib/rankings.ts` tracks the newest ingested season. Bump
+  it when a new season is ingested.
+- Player names open the global player card (`PlayerNameButton` →
+  `player-tabs-provider`, `/api/players/[playerId]`).
+
+## Filters (`rankings-filters.tsx`)
+
+Search is debounced (300 ms) and uses `router.replace`; other filters use
+`router.push`. Navigations can overlap, so the component keeps:
+
+- `intent` (ref): the committed params plus every navigation it started that
+  has not landed. Every change, including the debounced search and the
+  position pills, composes on `intent`, never on the render that scheduled
+  it. Position pills keep a real `href` (new tab) but navigate through
+  `onNavigate` → `go()`.
+- `sent` (ref): hrefs it navigated to, oldest first. When the committed URL
+  matches one, it is an acknowledgement: the draft is left alone (it may be
+  ahead of the URL). Any other URL change (Back, Reset filters, table sort or
+  pager links) is external: the pending search timer is cancelled and the
+  input is reset to the URL's `q`.
+- The input draft keeps spaces as typed; only the URL query is trimmed.
+
+Regressions to re-check in a browser after touching this: type a name and
+click a position before the debounce; keep typing while a slow navigation is
+in flight; pause after `patrick ` then continue; Back and Reset with a pending
+timer must not reapply the discarded query.
+
+## Table (`rankings-table.tsx`)
+
+- Columns per position come from `rankingsColumnsFor`. Fantasy points stay
+  neutral; other cells are tinted by `statTint` (shared with the player card
+  game log) from `RankingRow.percentiles`.
+- Single-week view: the subtitle shows the team the player was on that week
+  (`weekTeam`, from `player_week_stats.team`), falling back to the current
+  `team`, then `FA`, plus `vs`/`@ opponent`. The season view shows the current
+  team.
+
+## SQL
+
+- `player_rankings` (latest definition in
+  `20261012000000_player_rankings_all_players.sql`): the pool starts from
+  `players`; a player with no played game is listed only when searching, or
+  for a whole regular season matching the Flock list's season if ranked.
+  Changing its return table needs `drop function` + `create function` +
+  re-grant; a body-only change can use `create or replace`.
+- `player_stat_percentiles`: positional mid-rank percentile per stat for the
+  page's players, over the whole position and period (independent of search,
+  status, page), so colors don't change while paging. A stat is uncolored for
+  a position when under a quarter of it recorded a non-zero value.
+- `player_game_log_percentiles` (player card game log): per played week,
+  among same-position players who played that week. Count stats default
+  missing to 0; rate keys stay null. `snp_pct` mirrors `snapPercent` in
+  `lib/player-card.ts`: a missing player snap count is 0 when team snaps are
+  positive; missing or zero team snaps, or a team defense, give no share
+  (`20261015010000_game_log_snap_share_zero.sql`, tested by
+  `supabase/tests/database/game_log_snap_share.test.sql`).

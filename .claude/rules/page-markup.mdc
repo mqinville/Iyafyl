@@ -1,0 +1,33 @@
+---
+description: Keep one-off page markup in the route file; do not add a component whose only caller is a one-line page
+alwaysApply: true
+---
+
+# Page markup stays in the route
+
+A screen used by one route belongs in that route file (`app/**/page.tsx`, `app/not-found.tsx`, and the same for route handlers' sibling pages). Do not add a component whose only job is to hold that markup so the page can `return <ThatComponent />`.
+
+Extract a component when it is reused, or when one page composes several real sections. A passthrough wrapper is not reuse.
+
+```tsx
+// ❌ BAD — component exists only so the page is one line
+// components/auth/auth-error.tsx
+export const AuthError: FC = () => (
+  <main>{/* the whole screen */}</main>
+)
+
+// app/auth/error/page.tsx
+export default function AuthErrorPage() {
+  return <AuthError />
+}
+
+// ✅ GOOD — one screen, one file
+// app/auth/error/page.tsx
+export default function AuthErrorPage() {
+  return (
+    <main>{/* the whole screen */}</main>
+  )
+}
+```
+
+`ComingSoon` is fine: several stub routes pass it a title. Home sections in `components/home/` are fine: `app/page.tsx` composes more than one of them. `app/not-found.tsx` is the pattern for a one-off screen.

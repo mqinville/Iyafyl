@@ -1,0 +1,85 @@
+---
+description: Header player search — server-side typeahead from the header combobox through /api/players/search to the search_players SQL function
+globs: components/player-search.tsx, components/site-header.tsx, app/api/players/**, lib/server/players.ts, lib/player-search.ts, supabase/migrations/*_player_search.sql
+alwaysApply: false
+---
+
+# Header player search
+
+An as-you-type player search in the site header. Search runs on the server.
+The browser never loads the player list, so don't add a React context or a
+client-side index for it.
+
+## Flow
+
+```
+PlayerSearch (client, components/player-search.tsx)
+  → GET /api/players/search?q=   (app/api/players/search/route.ts)
+  → searchPlayers()              (lib/server/players.ts, server-only)
+  → supabase.rpc("search_players")  (supabase/migrations/*_player_search.sql)
+```
+
+- **Response.** 200 `PlayerSearchResponse` (`{ results: PlayerSearchResult[] }`,
+  max 8, already ranked; types in `lib/types.ts`). 401 `{ error: "unauthorized" }`
+  when signed out (from the proxy for `/api/*`, and from `getClaims()` in the
+  helper). 503 `{ error: "unavailable" }` when Supabase env is unset or the RPC
+  fails. Never return placeholder players.
+- **Minimum query length** is `PLAYER_SEARCH_MIN_LENGTH` in
+  `lib/player-search.ts`, shared by client and server. The SQL repeats it
+  (`length(term.t) >= 2`), so change all three together.
+- **Caching.** Responses are `Cache-Control: private, no-store`. Pacing is
+  client-side: a 200ms debounce, with an `AbortController` per query.
+
+## SQL (`search_players`, `normalize_player_name`)
+
+- `normalize_player_name()` lowercases, unaccents and strips everything but
+  `[a-z0-9 ]`. "D.J. Moore" becomes "dj moore", and LIKE wildcards in user
+  input disappear, so no escaping is needed. A trigram GIN index on
+  `normalize_player_name(full_name)` serves substring matches of 3+
+  characters. Apply the same function to both sides of any new match.
+- **Ranking:** prefix match on the full or last name, then Sleeper's
+  `raw->>'search_rank'` (lower is more popular; 9999999 means obscure), then
+  active players, then fantasy positions, then trigram similarity. The
+  `search_rank` cast is guarded by a regex, because one bad payload must not
+  break every search.
+- Both functions use `security invoker` and `set search_path = ''`, with every
+  name schema-qualified. Execute is granted to `authenticated` only.
+- **Local apply without wiping data.** Use `supabase migration up --local`, or
+  `create or replace function` via psql. `supabase db reset` drops the
+  ingested players.
+
+## UI (`components/player-search.tsx`)
+
+- A hand-rolled WAI-ARIA combobox (editable, list autocomplete) on the shadcn
+  `Input`. There is no cmdk and no Popover: Popover moves focus off the input,
+  and cmdk is a new dependency.
+- **Mounting.** `site-header.tsx` mounts it inline at `xl`+ and as
+  `PlayerSearchTrigger` (an icon plus a top `Sheet`) below `xl`, and only
+  when signed in. The UserMenu email is hidden at `lg`–`xl` so the row
+  fits. Re-measure for overflow at 320, 375, 1024 and 1280px when adding
+  header items.
+- **State.** Results are stored with the query they answer (`SearchState`),
+  and `status` is derived (`loading` = typed query ≠ answered query). Don't
+  reintroduce an imperative loading flag. Selection is gated on `ready`.
+- **Keyboard.**
+  - Arrow keys move the active option.
+  - Enter selects it.
+  - Escape closes the panel, and a second Escape clears the input.
+  - `/` focuses the search when the input is visible.
+  - In the Sheet, `onEscapeKeyDown` keys off the input's
+    `aria-expanded="true"`, so the first Escape closes the results, not the
+    sheet.
+- **Selecting a player** only calls `onSelect` and closes the panel. Player
+  cards and career views will hook in there later.
+- **Avatars.**
+  - Built on the server: `playerImageUrl()` in `lib/server/players.ts` sets
+    `imageUrl`. Players get
+    `sleepercdn.com/content/nfl/players/thumb/{id}.jpg`. Defenses (`DEF`,
+    where the id is the team abbreviation) get
+    `/images/team_logos/nfl/{id}.png`.
+  - Rendered with `next/image` at 32px. `next.config.ts` `remotePatterns`
+    allows only those two paths.
+  - Sleeper answers 403 when a photo is missing, so `PlayerAvatar` falls
+    back to initials on `onError`.
+  - Images are decorative (`alt=""`).
+  - We store no images.
