@@ -1,7 +1,6 @@
 "use client"
 
 import { Loader2, Search, X } from "lucide-react"
-import Image from "next/image"
 import {
   useEffect,
   useId,
@@ -12,6 +11,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from "react"
+import { PlayerAvatar } from "@/components/player-avatar"
 import { usePlayerTabs } from "@/components/player-card/player-tabs-provider"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -80,47 +80,6 @@ function statusMessage(status: SearchStatus, query: string): string {
   }
 }
 
-function initials(name: string): string {
-  const words = name.split(/\s+/).filter(Boolean)
-  const first = words[0]?.[0] ?? ""
-  const last = words.length > 1 ? (words[words.length - 1]?.[0] ?? "") : ""
-  return (first + last).toUpperCase()
-}
-
-interface PlayerAvatarProps {
-  player: PlayerSearchResult
-}
-
-// Headshot from the Sleeper CDN (team logo for defenses). Decorative, since
-// the name sits next to it; a missing photo (403) falls back to initials.
-const PlayerAvatar: FC<PlayerAvatarProps> = ({ player }) => {
-  const [failed, setFailed] = useState(false)
-
-  if (failed) {
-    return (
-      <span
-        aria-hidden="true"
-        className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-[11px] text-muted-foreground"
-      >
-        {initials(player.name)}
-      </span>
-    )
-  }
-  return (
-    <Image
-      src={player.imageUrl}
-      alt=""
-      width={32}
-      height={32}
-      onError={() => setFailed(true)}
-      className={cn(
-        "size-8 shrink-0 rounded-full bg-muted",
-        player.position === "DEF" ? "object-contain p-0.5" : "object-cover",
-      )}
-    />
-  )
-}
-
 interface HighlightedNameProps {
   name: string
   query: string
@@ -146,8 +105,14 @@ interface PlayerSearchProps {
   autoFocus?: boolean
   inline?: boolean
   shortcut?: boolean
-  // Runs after the card opens (e.g. the mobile sheet uses it to close).
+  // Runs after a result is picked (after the card opens, unless
+  // openOnSelect is false); e.g. the mobile sheet uses it to close.
   onSelect?: (player: PlayerSearchResult) => void
+  // false: pick a player without opening the player card.
+  openOnSelect?: boolean
+  // Accessible name for the input; defaults to "Search players".
+  label?: string
+  placeholder?: string
 }
 
 export const PlayerSearch: FC<PlayerSearchProps> = ({
@@ -156,6 +121,9 @@ export const PlayerSearch: FC<PlayerSearchProps> = ({
   inline,
   shortcut,
   onSelect,
+  openOnSelect = true,
+  label = "Search players",
+  placeholder = label,
 }) => {
   const { openPlayer } = usePlayerTabs()
   const [query, setQuery] = useState("")
@@ -263,7 +231,9 @@ export const PlayerSearch: FC<PlayerSearchProps> = ({
     if (status !== "ready") {
       return
     }
-    openPlayer(player)
+    if (openOnSelect) {
+      openPlayer(player)
+    }
     onSelect?.(player)
     // Keep focus free to move into the dialog.
     reset()
@@ -369,7 +339,7 @@ export const PlayerSearch: FC<PlayerSearchProps> = ({
           // Fallback focus target when the player card closes (header copy only)
           data-player-search-focus={inline ? undefined : ""}
           role="combobox"
-          aria-label="Search players"
+          aria-label={label}
           aria-expanded={showPanel}
           aria-controls={listId}
           aria-autocomplete="list"
@@ -380,7 +350,7 @@ export const PlayerSearch: FC<PlayerSearchProps> = ({
           spellCheck={false}
           enterKeyHint="search"
           autoFocus={autoFocus}
-          placeholder="Search players"
+          placeholder={placeholder}
           value={query}
           onChange={handleChange}
           onFocus={() => setOpen(true)}
@@ -398,14 +368,14 @@ export const PlayerSearch: FC<PlayerSearchProps> = ({
           >
             <X aria-hidden="true" className="size-4" />
           </button>
-        ) : (
+        ) : shortcut ? (
           <kbd
             aria-hidden="true"
             className="pointer-events-none absolute top-1/2 right-2.5 hidden size-5 -translate-y-1/2 items-center justify-center rounded border border-border font-mono text-xs text-faint xl:inline-flex"
           >
             /
           </kbd>
-        )}
+        ) : null}
       </div>
       {showPanel ? (
         <div
@@ -438,7 +408,11 @@ export const PlayerSearch: FC<PlayerSearchProps> = ({
                   index === activeIndex && "bg-muted",
                 )}
               >
-                <PlayerAvatar player={player} />
+                <PlayerAvatar
+                  name={player.name}
+                  imageUrl={player.imageUrl}
+                  position={player.position}
+                />
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">
                   <HighlightedName name={player.name} query={trimmed} />
                 </span>

@@ -2,6 +2,7 @@ import "server-only"
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 
+import { statGroupsFor } from "@/lib/player-card"
 import { PLAYER_SEARCH_MIN_LENGTH } from "@/lib/player-search"
 import { playerImageUrl } from "@/lib/sleeper-cdn"
 import type { Database } from "@/lib/supabase/database.types"
@@ -131,7 +132,13 @@ type LogRow = Pick<
   nfl_games: NflGameTeams | NflGameTeams[] | null
 }
 
-function toGameLog(row: LogRow): PlayerGameLog {
+type LogPercentiles = Map<string, Record<string, number>>
+
+function logKey(season: number, seasonType: string, week: number): string {
+  return `${season}:${seasonType}:${week}`
+}
+
+function toGameLog(row: LogRow, percentiles: LogPercentiles): PlayerGameLog {
   // A to-one embed arrives as an object; tolerate an array form.
   const game = Array.isArray(row.nfl_games) ? row.nfl_games[0] : row.nfl_games
   return {
@@ -147,7 +154,37 @@ function toGameLog(row: LogRow): PlayerGameLog {
     ptsHalfPpr: toNumber(row.pts_half_ppr),
     ptsPpr: toNumber(row.pts_ppr),
     stats: toStats(row.stats),
+    percentiles:
+      percentiles.get(logKey(row.season, row.season_type, row.week)) ?? null,
   }
+}
+
+// Cell colors are an enhancement: on failure the game log renders uncolored.
+async function fetchLogPercentiles(
+  supabase: SupabaseServerClient,
+  playerId: string,
+  position: string | null,
+): Promise<LogPercentiles> {
+  const byWeek: LogPercentiles = new Map()
+  const columns = statGroupsFor(position).flatMap((group) => group.columns)
+  const { data, error } = await supabase.rpc("player_game_log_percentiles", {
+    p_player_id: playerId,
+    p_keys: ["snp_pct", ...columns.map((column) => column.key)],
+    p_rate_keys: columns
+      .filter((column) => column.decimals)
+      .map((column) => column.key),
+  })
+  if (error) {
+    console.error("Player game log percentiles failed", error)
+    return byWeek
+  }
+  for (const row of data) {
+    byWeek.set(
+      logKey(row.season, row.season_type, row.week),
+      toStats(row.percentiles) ?? {},
+    )
+  }
+  return byWeek
 }
 
 function toScheduleGame(game: GameRow, team: string): PlayerScheduleGame {
@@ -205,18 +242,30 @@ export async function getPlayerCard(
     return { status: "unauthorized" }
   }
 
-  const [playerRes, logsRes] = await Promise.all([
+  // Promise.resolve runs the query once, so the percentile request (which
+  // needs the position) can chain on it while the logs still load.
+  const playerQuery = Promise.resolve(
     supabase
       .from("players")
       .select(PLAYER_COLUMNS)
       .eq("player_id", playerId)
       .maybeSingle(),
+  )
+  const percentilesQuery = playerQuery.then(
+    (res): Promise<LogPercentiles> | LogPercentiles =>
+      res.data
+        ? fetchLogPercentiles(supabase, playerId, res.data.position ?? null)
+        : new Map(),
+  )
+  const [playerRes, logsRes, percentiles] = await Promise.all([
+    playerQuery,
     supabase
       .from("player_week_stats")
       .select(LOG_COLUMNS)
       .eq("player_id", playerId)
       .order("season", { ascending: false })
       .order("week", { ascending: true }),
+    percentilesQuery,
   ])
   if (playerRes.error || logsRes.error) {
     console.error("Player card failed", playerRes.error ?? logsRes.error)
@@ -227,7 +276,7 @@ export async function getPlayerCard(
     return { status: "not_found" }
   }
 
-  const logs = logsRes.data.map(toGameLog)
+  const logs = logsRes.data.map((row) => toGameLog(row, percentiles))
   logs.sort(
     (a, b) =>
       b.season - a.season ||

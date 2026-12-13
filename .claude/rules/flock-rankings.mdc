@@ -1,0 +1,184 @@
+---
+description: Flock Fantasy rankings ingestion (data/flock/script), the flock_* tables, and how player_rankings and /rankings use them — when and how to run it, id mapping, special teams, and what not to change
+globs: data/flock/**, supabase/migrations/*flock*.sql, supabase/migrations/*player_rankings*.sql, lib/rankings.ts, lib/server/rankings.ts, app/rankings/**, components/rankings/**
+alwaysApply: false
+---
+
+# Flock Fantasy rankings (`data/flock/`)
+
+The league reads Flock Fantasy's redraft rankings. A Bun script fetches them,
+maps every player to a Sleeper id and stores the consensus and each creator's
+ranks in Supabase. `/rankings` then shows them as the FLOCK columns.
+
+## Source and access
+
+- Flock has **no official API**. The script calls the undocumented backend the
+  flockfantasy.com app uses (`https://api.flockfantasy.com`), with no auth.
+  The owner approved this for **sparing manual runs only**: the app host's
+  robots.txt disallows crawling, and the endpoints can change without notice.
+- Calls: `GET /players` (Flock id → `sleeper_id` directory, about 1MB) once, then
+  `GET /rankings?format=REDRAFT` (1QB) and `?format=REDRAFT_SF` (superflex).
+  That is **3 requests per run**, at least 1.2s apart, with the User-Agent
+  `IyafylLeagueBot/1.0 (private league site)` (`data/flock/script/flock-api.ts`).
+- Only the two redraft lists are in scope. Dynasty, rookie (`PROSPECTS`),
+  best-ball and weekly lists were probed and are out of scope; don't add them
+  without asking.
+- No cron or automatic refresh, and no per-request fetching from the app. Same
+  policy as the Sleeper scripts (see `data-ingestion.mdc`).
+- Claude Code subagents get blocked by the permission classifier when they call
+  `api.flockfantasy.com`. If a live call is needed, ask the user to run it with
+  `!`. Never work around the block.
+
+## Running it
+
+```bash
+bun run data:flock                     # both lists
+bun run data:flock -- --list REDRAFT   # one list (REDRAFT | REDRAFT_SF)
+bun run data:flock -- --dry-run        # fetch and map, no writes
+bun run data:flock -- -h               # usage; needs no env or network
+```
+
+- It writes to the **local** stack by default. `--allow-remote` is required for
+  a hosted URL. Never use it without the owner's explicit go-ahead (see
+  `supabase.mdc`).
+- `--dry-run` still fetches from Flock and reads `public.players`.
+- Each run is logged to `sync_runs` as job `flock:rankings` (via `withSyncRun`),
+  except dry runs.
+- When to run it: about weekly, or when the league asks for fresh ranks.
+  Creators edit their ranks a few times a week. Run it after
+  `bun run data:player metadata` if new rookies were added, so their ids exist
+  in `players`.
+
+## Pipeline (`data/flock/script/`)
+
+| File | Role |
+| --- | --- |
+| `index.ts` | CLI (strict `parseArgs`), admin client, `syncList` per list, logging |
+| `flock-api.ts` | `flockGet` (throttle, retry with backoff on network/429/5xx, no retry on bad JSON), response types, `FLOCK_LISTS` |
+| `rankings.ts` | pure mapping (`resolvePlayerId`, `mapRows`, `toSetRow`, `toRankingRow`, `toCreatorRows`, `buildListRows`), plus `filterToKnownPlayers`, `assertListSize`, `writeList` |
+
+For each list the script does the following:
+
+1. Validate the shape. `data` must be an array and `/players` a plain object,
+   otherwise it throws.
+2. Skip draft-pick rows (`isDraftPick`).
+3. Map each row to a Sleeper id (see below).
+4. Drop ids that aren't in `public.players`, and log their names.
+5. Run `assertListSize`: refuse to continue under **100** rows. This also
+   applies to dry runs, so a truncated or error-shaped response can never wipe
+   a list.
+6. Publish with one call to `publish_flock_list` (service role only,
+   `20261015000000_publish_flock_list.sql`). In one transaction it upserts
+   the `flock_ranking_sets` row, deletes players no longer listed (their
+   creator rows cascade), upserts `flock_rankings`, deletes stale
+   (creator, player) pairs and upserts `flock_creator_rankings`. On any error
+   nothing changes, so readers never see a new `fetched_at` over old or
+   partial ranks. It refuses rows of another list. Do not go back to
+   per-table upserts from the script.
+
+Read the log line `fetched N, mapped N, kept N`. Unmapped or not-in-players
+names mean the Sleeper metadata is stale or a new id quirk has appeared.
+
+### Player id mapping (critical)
+
+**Never use Flock's `playerId` as a Sleeper id.** It usually matches, but not
+for rookies (placeholder ids: Flock `13242` is Jeremiyah Love, whose Sleeper id
+is `13287`, while Sleeper `13242` is a different player). It also fails for
+synthetic ids (`2025001` → `12534`).
+
+`resolvePlayerId` resolves ids in this order:
+
+1. `flockPlayers[playerId].sleeper_id`.
+2. Team defenses (position `DEF`, Flock ids such as `100000012`): use that
+   entry's `team` abbreviation, because Sleeper keys defenses by abbreviation
+   (`HOU`).
+3. Only when `/players` has no entry: fall back to the raw id (a guess).
+
+`mapRows` then prefers confirmed ids regardless of input order: a guess that
+collides with a confirmed id or another guess is skipped and logged as
+`ambiguous fallback ids` (a matching position alone does not prove
+identity). A lone guess must still exist in `players` **with the same
+position** (`filterToKnownPlayers`).
+
+The last full run (2026-12-09) mapped 426/426 (REDRAFT) and 423/423
+(REDRAFT_SF, 422 kept; Cade Klubnik is not in `players`).
+
+## Tables (`supabase/migrations/20261011120000_flock_rankings.sql`, `…130000_flock_special_teams.sql`)
+
+Signed-in users can read these tables. Only the service role (the script)
+writes them.
+
+- `flock_ranking_sets` (pk `list`): one row per list. Holds `subformat`,
+  `season`, `fetched_at`, `creator_updated_at` (jsonb of each creator's last
+  edit), `creators` (sorted display names) and `expert_creators`.
+- `flock_rankings` (pk `list, player_id`): the consensus row.
+  - `average_rank` (the creators' mean, fractional, with ties) and the
+    initial/final rank.
+  - `average_positional_rank`, the tiers, `bye_week`.
+  - `is_special_teams`.
+  - `flock_player_id`, and `raw` (the full Flock row as jsonb; keep it, since
+    the backfills rely on it).
+- `flock_creator_rankings` (pk `list, creator, player_id`): one row per
+  creator per player, with overall rank and tier, positional rank and tier,
+  and weekly overall and positional ranks.
+  - Creators are keyed by **display name**, because rankings responses carry
+    no creator ids.
+  - A creator who didn't rank a player has no row.
+- Only the latest snapshot is kept. There is no history table.
+
+### Special teams (K/DEF)
+
+Flock ranks kickers and defenses on a **separate list**. For those rows
+(`isSpecialTeams: true` → `is_special_teams`):
+
+- each creator's "overall" rank is their K/DEF list position (1–32);
+- the overall tier is a placeholder (15 or 16);
+- the consensus `average_rank` is null.
+
+Creator rows store Flock's values as they arrive. `player_rankings` returns
+**null `flock_rank`/`flock_tier`** for special-teams players and keeps
+`flock_pos_rank`. Don't "fix" this by copying ranks over in the script.
+
+## How `/rankings` uses it
+
+`public.player_rankings(...)` takes three extra arguments:
+
+- `p_flock_list` (`'REDRAFT'` | `'REDRAFT_SF'`);
+- `p_flock_creator` (null means consensus, otherwise a creator display name);
+- `p_ranked_only`.
+
+It returns `flock_rank`, `flock_pos_rank` and `flock_tier`, and accepts them as
+sort keys.
+
+- **Rows still come from players with `played` weeks in the selected season.**
+  The Flock tables are left-joined, so ranked players with no games that season
+  don't appear. That was the owner's choice. A list driven by the rankings
+  themselves would need a separate RPC.
+- **"Ranked only"** counts a positional rank as ranked, so K/DEF still pass.
+- **URL params:** `flock`, `creator` and `ranked=1` (`lib/rankings.ts`).
+  - Rank keys sort ascending by default (`ASCENDING_SORT_KEYS` /
+    `defaultDirFor`), and `dir` is left out of the URL when it equals that
+    default.
+  - An unknown `creator` falls back to consensus in `app/rankings/page.tsx`.
+- The creator select and the "Flock rankings updated" note come from
+  `getFlockRankingSets()` (`lib/server/rankings.ts`).
+
+## Changing things
+
+- **Adding a list:** update `FLOCK_LISTS` in `data/flock/script/flock-api.ts`
+  **and** `lib/rankings.ts`, plus a migration for the table `check` and the
+  `player_rankings` list validation. The files point to each other in comments.
+- **Changing `player_rankings` output columns:** this needs a new migration
+  that runs `drop function` with the exact signature, then `create function`,
+  then re-grants (`create or replace` can't change the return table). If only
+  the body changes, `create or replace` keeps the grants.
+- **Applied migrations:** never edit them, and never `supabase db reset` the
+  local stack to apply a change. A reset wipes about 600k ingested Sleeper rows
+  and the Flock tables.
+- **After any schema change:** run `bun run db:types`.
+- **Tests:** `data/flock/script/rankings.test.ts` (`bun run test`) covers
+  mapping order and fallback collisions;
+  `supabase/tests/database/publish_flock_list.test.sql` (`bun run test:db`)
+  covers rollback, replacement, list isolation and permissions on fixtures it
+  rolls back. The pure functions can also be checked offline against saved
+  JSON responses; keep saved samples out of the repo.

@@ -1,4 +1,4 @@
-import { Fragment, type FC, type ReactNode } from "react"
+import { Fragment, type CSSProperties, type FC, type ReactNode } from "react"
 import {
   TableBody,
   TableCaption,
@@ -26,7 +26,7 @@ const MIN_REGULAR_WEEKS = 18
 const stickyWk = "sticky left-0 z-10 w-12 min-w-12 bg-card"
 const stickyOpp = "sticky left-12 z-10 bg-card"
 
-const Dash: FC = () => {
+export const Dash: FC = () => {
   return (
     <>
       <span aria-hidden="true">{DASH}</span>
@@ -40,7 +40,7 @@ interface ColumnLabelProps {
   title: string
 }
 
-const ColumnLabel: FC<ColumnLabelProps> = ({ label, title }) => {
+export const ColumnLabel: FC<ColumnLabelProps> = ({ label, title }) => {
   return (
     <abbr title={title} className="no-underline">
       <span aria-hidden="true">{label}</span>
@@ -59,7 +59,7 @@ interface Row {
   bye: boolean
 }
 
-function formatDecimal(value: number): string {
+export function formatDecimal(value: number): string {
   return String(Number(value.toFixed(2)))
 }
 
@@ -158,7 +158,24 @@ function opponentLabel(row: Row): ReactNode {
   return row.isAway ? `@${row.opponent}` : row.opponent
 }
 
-const numCell = "text-center font-mono tabular-nums"
+export const numCell = "text-center font-mono tabular-nums"
+
+// Sleeper-style red -> olive -> green cell tint (the stat-tint utility) from a
+// positional percentile, where 1 is the highest value of the peer group.
+// Undefined percentile: no tint.
+export function statTint(
+  percentile: number | undefined,
+  lowerIsBetter: boolean | undefined,
+): { className: string; style: CSSProperties } | null {
+  if (percentile === undefined) {
+    return null
+  }
+  const score = lowerIsBetter ? 1 - percentile : percentile
+  return {
+    className: "stat-tint",
+    style: { "--stat-score": score } as CSSProperties,
+  }
+}
 
 interface GameLogTableProps {
   card: PlayerCard
@@ -272,6 +289,9 @@ export const GameLogTable: FC<GameLogTableProps> = ({ card, season }) => {
               log && played ? fantasyPoints(log, DEFAULT_SCORING) : null
             const snap =
               log && played ? snapPercent(log.stats, card.bio.position) : null
+            const percentiles = played ? log?.percentiles : undefined
+            const snapTint =
+              snap !== null ? statTint(percentiles?.snp_pct, false) : null
             return (
               <Fragment key={row.key}>
                 {index === firstPostIndex ? (
@@ -311,21 +331,32 @@ export const GameLogTable: FC<GameLogTableProps> = ({ card, season }) => {
                   >
                     {fpts !== null ? fpts.toFixed(2) : <Dash />}
                   </TableCell>
-                  <TableCell className={cn(numCell, "bg-muted")}>
+                  <TableCell
+                    style={snapTint?.style}
+                    className={cn(numCell, snapTint?.className ?? "bg-muted")}
+                  >
                     {snap !== null ? String(Math.round(snap)) : <Dash />}
                   </TableCell>
                   {groups.map((group) =>
-                    group.columns.map((column, i) => (
-                      <TableCell
-                        key={`${group.label}-${column.key}`}
-                        className={cn(
-                          numCell,
-                          i === 0 && "border-l border-border",
-                        )}
-                      >
-                        {log ? formatStat(column, log) : <Dash />}
-                      </TableCell>
-                    )),
+                    group.columns.map((column, i) => {
+                      const tint = statTint(
+                        percentiles?.[column.key],
+                        column.lowerIsBetter,
+                      )
+                      return (
+                        <TableCell
+                          key={`${group.label}-${column.key}`}
+                          style={tint?.style}
+                          className={cn(
+                            numCell,
+                            i === 0 && "border-l border-border",
+                            tint?.className,
+                          )}
+                        >
+                          {log ? formatStat(column, log) : <Dash />}
+                        </TableCell>
+                      )
+                    }),
                   )}
                 </TableRow>
               </Fragment>

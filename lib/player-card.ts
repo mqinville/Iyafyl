@@ -11,6 +11,8 @@ export interface StatColumn {
   decimals?: boolean
   // How the Total row combines weekly values; default "sum".
   total?: "sum" | "max" | "none"
+  // A smaller value is the better result; flips the cell color scale.
+  lowerIsBetter?: boolean
 }
 
 export interface StatGroup {
@@ -73,8 +75,13 @@ const REC_TD: StatColumn = {
 const FUMBLE: StatGroup = {
   label: "FUMBLE",
   columns: [
-    { key: "fum", label: "FUM", title: "Fumbles" },
-    { key: "fum_lost", label: "LOST", title: "Fumbles lost" },
+    { key: "fum", label: "FUM", title: "Fumbles", lowerIsBetter: true },
+    {
+      key: "fum_lost",
+      label: "LOST",
+      title: "Fumbles lost",
+      lowerIsBetter: true,
+    },
   ],
 }
 
@@ -96,15 +103,30 @@ const QB_GROUPS: StatGroup[] = [
       { key: "pass_cmp", label: "CMP", title: "Completions" },
       { key: "pass_yd", label: "YD", title: "Passing yards" },
       { key: "pass_td", label: "TD", title: "Passing touchdowns" },
-      { key: "pass_int", label: "INT", title: "Interceptions thrown" },
+      {
+        key: "pass_int",
+        label: "INT",
+        title: "Interceptions thrown",
+        lowerIsBetter: true,
+      },
     ],
   },
   RUSHING,
   {
     label: "SACKED",
     columns: [
-      { key: "pass_sack", label: "SK", title: "Times sacked" },
-      { key: "pass_sack_yds", label: "YDS", title: "Sack yards lost" },
+      {
+        key: "pass_sack",
+        label: "SK",
+        title: "Times sacked",
+        lowerIsBetter: true,
+      },
+      {
+        key: "pass_sack_yds",
+        label: "YDS",
+        title: "Sack yards lost",
+        lowerIsBetter: true,
+      },
     ],
   },
   FUMBLE,
@@ -155,8 +177,18 @@ const DEF_GROUPS: StatGroup[] = [
   {
     label: "ALLOWED",
     columns: [
-      { key: "pts_allow", label: "PTS", title: "Points allowed" },
-      { key: "yds_allow", label: "YDS", title: "Yards allowed" },
+      {
+        key: "pts_allow",
+        label: "PTS",
+        title: "Points allowed",
+        lowerIsBetter: true,
+      },
+      {
+        key: "yds_allow",
+        label: "YDS",
+        title: "Yards allowed",
+        lowerIsBetter: true,
+      },
     ],
   },
 ]

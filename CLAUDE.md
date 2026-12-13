@@ -17,6 +17,10 @@ bun run format         # prettier --write .
 bun run format:check   # prettier --check .
 bun run typecheck      # tsc --noEmit; tsconfig is noEmit + incremental
 bun run db:types       # regenerate lib/supabase/database.types.ts from the local Supabase DB
+bun run test           # bun test: unit tests (*.test.ts)
+bun run test:db        # supabase test db --local: pgTAP in supabase/tests, fixtures rolled back
+bun run data:player    # Sleeper ingestion (see .claude/rules/data-ingestion.mdc)
+bun run data:flock     # Flock rankings import (see .claude/rules/flock-rankings.mdc)
 ```
 
 `bun run lint` fails when ESLint rules or Prettier formatting are violated. Prettier uses print width 80, no semicolons, and double quotes (`printWidth: 80`, `semi: false`, `singleQuote: false`). Formatting skips `design_handoff_iyafyl_home`, generated shadcn files in `components/ui`, `lib/supabase/database.types.ts`, and `.env*` files.
@@ -26,12 +30,12 @@ Supabase CLI loop (local stack needs Docker):
 ```bash
 supabase start                       # local stack; `supabase status` prints URL and keys
 supabase migration new <name>        # new file in supabase/migrations
-supabase db reset                    # rebuild local DB from migrations
+supabase migration up --local        # apply new migrations without wiping data
 supabase link --project-ref <ref>    # once, to attach the hosted project
 supabase db push                     # apply migrations to the hosted project
 ```
 
-There is no test suite in this repo.
+Never `supabase db reset` the populated local stack: it wipes about 600k ingested Sleeper rows and the Flock tables. Use `supabase migration up --local`.
 
 `next build` uses Turbopack, which needs local port binding. In a restricted sandbox use `bunx next build --webpack` instead.
 
@@ -47,7 +51,9 @@ sed -i '' 's|from "cn"|from "@/lib/utils"|' components/ui/*.tsx
 
 Fantasy football league site ("Iyafyl"): Next.js 16 App Router + React 19 + Tailwind v4. Spec lives in [design_handoff_iyafyl_home/](design_handoff_iyafyl_home/) (read its README before building UI; leave that folder untouched).
 
-**One home page, stub routes.** [app/page.tsx](app/page.tsx) is the home page: header → lead story → titles strip → top of table. Stub routes (placeholder pages only for now): `/standings`, `/teams`, `/matchups`, `/trade-calculator`, `/rankings`, `/hall-of-fame`. Auth pages `/login` and `/signup` are live through Supabase email + password (signed-in users are redirected home), `/auth/confirm` is the signup-confirmation route handler ([app/auth/confirm/route.ts](app/auth/confirm/route.ts): `verifyOtp` with a sanitized same-origin `next`, failures go to `/auth/error`) and `/forgot-password` is a stub. Sign-in is required for every page except the auth routes. The header reads the session, so every page renders dynamically. A screen used by one route stays in that route file; extract a component only when it is reused or the page composes several sections (see [.claude/rules/page-markup.mdc](.claude/rules/page-markup.mdc)).
+**Routes.** [app/page.tsx](app/page.tsx) is the home page: header → lead story → titles strip → top of table. `/rankings` (player stats and Flock ranks, see [.claude/rules/rankings-page.mdc](.claude/rules/rankings-page.mdc)) and `/trade-calculator` (see [.claude/rules/trade-calculator.mdc](.claude/rules/trade-calculator.mdc)) are live; player names open a global player card popout (`components/player-card/`, `/api/players/[playerId]`). Stub routes (placeholder pages only for now): `/standings`, `/teams`, `/matchups`, `/hall-of-fame`. Auth pages `/login` and `/signup` are live through Supabase email + password (signed-in users are redirected home), `/auth/confirm` is the signup-confirmation route handler ([app/auth/confirm/route.ts](app/auth/confirm/route.ts): `verifyOtp` with a sanitized same-origin `next`, failures go to `/auth/error`) and `/forgot-password` is a stub. Sign-in is required for every page except the auth routes. The header reads the session, so every page renders dynamically. A screen used by one route stays in that route file; extract a component only when it is reused or the page composes several sections (see [.claude/rules/page-markup.mdc](.claude/rules/page-markup.mdc)).
+
+**Subsystem docs.** Detailed, path-scoped notes live in [.claude/rules/](.claude/rules/); read the matching file before changing that area: `supabase.mdc` (workflow, RLS, clients), `data-ingestion.mdc` (Sleeper player data in `data/`), `flock-rankings.mdc` (Flock import and `flock_*` tables), `rankings-page.mdc`, `trade-calculator.mdc`, `player-search.mdc` (header search), `page-markup.mdc`, `section-copy.mdc`, `lint-and-style.mdc`, `react-function-components.mdc`.
 
 **Backend policy.** Supabase is the single backend provider: when a feature needs a backend service (auth, database, storage, scheduled jobs, edge functions, email), use Supabase's offering before adding another provider or library.
 

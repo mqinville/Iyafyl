@@ -1,0 +1,53 @@
+---
+description: /trade-calculator — Flock-style redraft trade values, the trade-ranks API, per-board availability, verdict bands
+globs: app/trade-calculator/**, components/trade-calculator/**, lib/trade-value.ts, lib/server/trade-ranks.ts, app/api/players/trade-ranks/**
+alwaysApply: false
+---
+
+# Trade calculator (`/trade-calculator`)
+
+Judges a redraft trade the way Flock Fantasy's calculator does, using the
+Flock consensus ranks we store (`flock-rankings.mdc`). Signed-in only. Two
+sides, "They Receive" (what you give) and "I Receive" (what you get), up to
+10 players each; the verdict is from your side. A board toggle picks 1QB
+(`REDRAFT`) or Superflex (`REDRAFT_SF`).
+
+## Flow
+
+```
+TradeCalculator (client, components/trade-calculator/trade-calculator.tsx)
+  add player (PlayerSearch inline) → GET /api/players/trade-ranks?id=
+  → getTradeRanks(id)               (lib/server/trade-ranks.ts, server-only)
+  → flock_ranking_sets (which boards are published)
+    + flock_rankings.average_rank for the player
+```
+
+`TradeRankResponse.ranks` is `Record<FlockList, BoardRank>`
+(`lib/rankings.ts`):
+
+- `{ available: false }`: the board has no `flock_ranking_sets` row. The
+  player shows "No board", the side has no total and there is no verdict;
+  the panel says the board isn't published.
+- `{ available: true, rank: null }`: published, but the player isn't on it.
+  Counts as the minimum value 1 ("Unranked"; K/DEF land here because their
+  consensus `average_rank` is null).
+- `{ available: true, rank }`: ranked.
+
+Availability comes only from `flock_ranking_sets`, never from whether this
+player has a row. Ranks are fetched once per player and cover both boards, so
+switching boards needs no refetch.
+
+## Values (`lib/trade-value.ts`)
+
+Measured from Flock's public calculator (`trades/calculate`, checked
+2026-10-11):
+
+- `rankValue`: rounded overall rank → value on a geometric-interpolated
+  redraft curve (1 → 100, 10 → 64, 50 → 16, 100 → 3, 150+ → 1). A missing
+  rank is treated as 250, i.e. 1.
+- `sideTotal`: one asset is its value; two or more sum and lose 3%
+  (`PACKAGE_DISCOUNT`), rounded.
+- `tradeVerdict`: gap = |difference| / mean × 100. ≤ 8.5% fair, ≤ 17% slight,
+  ≤ 42.5% clear, else robbery; labels name the winner from your side.
+
+Dynasty, rookie and per-position adjustments are out of scope.

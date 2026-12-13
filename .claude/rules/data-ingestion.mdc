@@ -1,0 +1,165 @@
+---
+description: Sleeper player-data ingestion scripts in data/ — layout, jobs, how to invoke them, and exactly which Sleeper endpoints they call and why
+globs: data/**, supabase/migrations/*_create_player_data.sql
+alwaysApply: false
+---
+
+# Sleeper player-data ingestion (`data/`)
+
+Bun scripts that **initialize** Supabase with NFL player data from Sleeper:
+player metadata, the NFL schedule, and one row per player per week from 2009 on.
+They are run by hand. There is no cron or daily job yet; automation is a later
+task, so don't add one without being asked.
+
+## Layout
+
+```
+data/
+  shared/                  plumbing reused by every data type
+    sleeper.ts             fetchJson(): timeout, retries, throttle; base URLs
+    db.ts                  getAdminClient() (local-only guard), upsertRows()
+    runs.ts                withSyncRun() -> sync_runs log; RunContext
+  player/script/
+    index.ts               CLI entry: parses args, dispatches jobs
+    metadata.ts            /players/nfl -> players (+ once-a-day guard)
+    schedule.ts            schedule -> nfl_games (phantom/canceled dedupe)
+    game-stats.ts          weekly stats -> player_week_stats, per season
+    fill-weeks.ts          pure bye/inactive fill for weeks with no row
+    sleeper-types.ts       interfaces for the Sleeper responses used
+```
+
+Each new data type gets its own `data/<type>/script/` folder (league data will
+be `data/league/script/`). Shared code goes in `data/shared/` only when a
+second type needs it.
+
+Schema: `supabase/migrations/20261010000000_create_player_data.sql`, which
+creates `players`, `nfl_games`, `player_week_stats`, `sync_runs` and the
+`player_season_totals` view. Signed-in users can only `select`; only the
+secret-key admin client writes. `sync_runs` is not readable by users.
+
+## Running
+
+```bash
+bun run data:player metadata                     # players (do this first)
+bun run data:player schedule --season 2024 [--season-type regular|post]
+bun run data:player stats --season 2024          # schedule + stats + fill
+bun run data:player backfill --from 2009 [--to 2026]
+bun run data:player --help
+```
+
+Flags:
+
+- `--dry-run` fetches and transforms but writes nothing. Stats dry runs still
+  read `players` to know which ids exist. A metadata dry run still downloads
+  `/players/nfl`.
+- `--allow-remote` is needed to write anywhere but the local stack.
+  `getAdminClient()` refuses any Supabase host other than `127.0.0.1` or
+  `localhost` unless this flag is passed.
+- `--force` makes `metadata` refetch even if it succeeded in the last 20h.
+
+`data:player` is `bun --conditions=react-server data/player/script/index.ts`.
+The condition makes `import "server-only"` resolve to its empty export, so the
+scripts reuse `lib/supabase/admin.ts` unchanged. Without it the import throws.
+Bun auto-loads `.env.local` from the repo root.
+
+**Order matters.** `stats` and `backfill` skip any player id missing from
+`players`, so run `metadata` first. `stats` upserts the season's schedule
+itself before its stats, because `player_week_stats.game_id` references
+`nfl_games`.
+
+Every job is idempotent: upserts on natural keys, so re-running a season
+rewrites the same rows. Re-run the current, in-progress season whenever you
+like. If a backfill fails, the error names the season and prints the exact
+`backfill --from N --to M` command to resume. Each real (not dry) run logs a
+row in `sync_runs` (`player:metadata`, `player:schedule`, `player:stats`,
+`player:backfill`). A row stuck at `running` means the process was hard-killed.
+
+Scripts use Node APIs (`process`, `fetch`, `node:util`, ...), not `Bun.*`,
+so they stay portable. `@types/bun` is installed only for `bun:test` files.
+`data/` is covered by `typecheck` and `lint`.
+
+## What the scripts call on Sleeper, and why
+
+No auth is needed. All calls go through `fetchJson()` in
+`data/shared/sleeper.ts`. It allows one call every 100ms (Sleeper asks for
+under 1,000 calls a minute) and has a 60s timeout. It retries network errors,
+truncated bodies, 429 and 5xx up to 3 times with backoff; any other non-2xx
+fails at once. Several stats endpoints are **undocumented** (marked below) and
+could change without notice. That is why `players.raw` and
+`player_week_stats.stats` keep the raw JSON for re-parsing. The header search
+ranks by `players.raw->>'search_rank'` (see `player-search.mdc`), so keep
+storing the full `/players/nfl` object in `raw`.
+
+| Endpoint | Called by | Purpose |
+| --- | --- | --- |
+| `GET https://api.sleeper.app/v1/players/nfl` | `metadata` | All ~12k players keyed by `player_id`: bio, current team, status, outside ids (`gsis_id`, `espn_id`, `yahoo_id`, `sportradar_id`). About 15MB. |
+| `GET https://api.sleeper.app/v1/state/nfl` | `schedule`, `stats`, `backfill` | Current season, used to validate `--season`/`--from`/`--to` (2009 to now) and as the default `--to`. |
+| `GET https://api.sleeper.com/schedule/nfl/{regular\|post}/{season}` (undocumented) | `schedule`, `stats` | Games `{game_id, week, date, home, away, status}`. Finds byes, and the opponent for inferred inactive weeks. |
+| `GET https://api.sleeper.com/stats/nfl/{season}/{week}?season_type={regular\|post}` (undocumented) | `stats`, `backfill` | One row per player-week, with `team`, `opponent`, `game_id`, `date` and a `stats` map (`gp`, `pts_std`, `pts_half_ppr`, `pts_ppr`, plus about 200 stat keys). |
+
+Each job makes one `/state/nfl` call. Then, for each season, it makes 2
+schedule calls, one stats call per regular week (17 through 2020, 18 from
+2021), and one per postseason week found in the schedule. That is about 24
+calls per season, so a full 2009 to now backfill is about 400 calls.
+
+### Endpoint rules
+
+- **`/players/nfl` at most once a day.** Sleeper asks for this. `metadata`
+  skips the fetch when a succeeded `player:metadata` run started in the last
+  20h. Pass `--force` to override.
+- **Empty data is `{}`, not an error.** Future weeks, pre-2009 seasons and
+  2009–2014 postseasons return HTTP 200 with `{}`. Treat both `{}` and `[]` as
+  "no rows".
+- **Coverage.** Regular-season stats start in 2009 and postseason stats in
+  2015. Postseason weeks are numbered 1–4, which collides with regular weeks
+  1–4, so always key by `(season_type, week)`.
+- **Ids.** Player ids are strings. `"0"` is a real id, so never test ids for
+  truthiness. Rows with ids starting `TEAM_` are team aggregates and are
+  skipped. Team defenses use the team abbreviation (`"NE"`).
+- **Missing players.** Defenses of relocated teams (`SD`, `STL`, `OAK`) and id
+  `"0"` aren't in `/players/nfl`. Their stats are skipped with a warning.
+- **Phantom schedule games.** In 2009–2010, some games appear twice with the
+  same week/home/away, and one copy's `game_id` ends in `00`. Stats only use
+  the other id. 2025's postseason also has `canceled` placeholders ending in
+  `00`. `dedupeGames()` drops both and logs how many it dropped.
+- **Postponed games.** In 2020, TEN–PIT (week 4) and NE–DEN (week 5) are listed
+  as `postponed` and again as `complete` in their new week. Postponed and
+  canceled games don't count as the team playing that week, so those weeks
+  become byes, which is what really happened.
+- **Points can be missing even when a player played.** `pts_*` are often
+  absent on played rows, so they are stored as `null`, not `0`.
+
+## How a week is classified (`player_week_stats.participation`)
+
+- **`played`**: the stats row has `gp === 1`. Full `stats` jsonb and `pts_*`
+  are stored.
+- **`inactive`, from Sleeper**: the row has no `gp`. It is a stub: the team
+  played and the player didn't. `team`, `opponent` and `game_id` come from the
+  row, and `stats` is null.
+- **Filled by `fillMissingWeeks()`** (regular season only): for each player
+  with at least one row in the season, every **final** week with no row gets a
+  row. A week is final when all of its live games are `complete`.
+  - The team is copied from the nearest week that has a row (earlier weeks
+    first), and `team_inferred = true` is set.
+  - If that team had a live game that week, the row is `inactive`, with the
+    opponent and game taken from the schedule.
+  - Otherwise the row is `bye`.
+  - Sleeper has no historical injury reason, so `inactive` never says why.
+- **Postseason**: only the rows Sleeper returns. Eliminated teams get no fill.
+
+Known imprecision (accepted): a trade next to a missing week, or weeks before a
+mid-season signing, can get the wrong team. `team_inferred` marks those rows.
+Fill rows for the newest week of the current season are provisional, because
+Sleeper's stats can arrive after the game ends. Re-running the season
+overwrites them.
+
+Season and career totals come from the `player_season_totals` view, so there is
+no stored totals table.
+
+Spot-checks that matched after ingestion, useful after changing the fill:
+
+- McCaffrey (`4034`), 2024: week 1 inactive (inferred SF vs NYJ), weeks 2–8
+  inactive, week 9 bye, weeks 10–13 played.
+- Goff (`3163`), 2024: week 5 bye.
+- Romo (`142`), 2010: week 4 bye, weeks 16–17 inactive (inferred DAL).
+- Any Titans player, 2020: week 4 bye.
