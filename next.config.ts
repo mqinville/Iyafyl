@@ -2,8 +2,13 @@ import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
   images: {
-    // Sleeper CDN: player headshots and team logos for the header search.
     remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "sleepercdn.com",
+        pathname: "/avatars/thumbs/**",
+        search: "",
+      },
       {
         protocol: "https",
         hostname: "sleepercdn.com",
