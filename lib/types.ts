@@ -24,18 +24,26 @@ export interface WeeklyStory {
 export interface SleeperRoster {
   roster_id: number
   owner_id: string | null
+  players?: string[] | null
+  starters?: (string | null)[] | null
+  reserve?: string[] | null
+  taxi?: string[] | null
   settings: {
     wins?: number
     losses?: number
     ties?: number
     fpts?: number
     fpts_decimal?: number
+    fpts_against?: number | null
+    fpts_against_decimal?: number | null
+    waiver_position?: number | null
   }
 }
 
 export interface SleeperUser {
   user_id: string
   display_name: string
+  avatar?: string | null
   metadata?: { team_name?: string } | null
 }
 

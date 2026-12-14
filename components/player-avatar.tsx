@@ -13,7 +13,7 @@ function initials(name: string): string {
 
 interface PlayerAvatarProps {
   name: string
-  imageUrl: string
+  imageUrl: string | null
   position: string | null
 }
 
@@ -26,7 +26,7 @@ export const PlayerAvatar: FC<PlayerAvatarProps> = ({
 }) => {
   const [failed, setFailed] = useState(false)
 
-  if (failed) {
+  if (failed || !imageUrl) {
     return (
       <span
         aria-hidden="true"

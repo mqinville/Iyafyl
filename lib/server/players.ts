@@ -2,6 +2,7 @@ import "server-only"
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 
+import type { WeekPlayer } from "@/lib/matchups"
 import { statGroupsFor } from "@/lib/player-card"
 import { PLAYER_SEARCH_MIN_LENGTH } from "@/lib/player-search"
 import { playerImageUrl } from "@/lib/sleeper-cdn"
@@ -99,6 +100,131 @@ function toStats(value: unknown): Record<string, number> | null {
     }
   }
   return stats
+}
+
+function statLine(position: string | null, raw: unknown): string | null {
+  const stats = toStats(raw)
+  if (!stats) {
+    return null
+  }
+  const parts: string[] = []
+  let count = 0
+  for (const group of statGroupsFor(position)) {
+    const values: string[] = []
+    for (const { key, label } of group.columns) {
+      if (stats[key] === undefined) {
+        continue
+      }
+      values.push(`${stats[key]} ${label}`)
+      if (++count === 4) {
+        break
+      }
+    }
+    if (values.length) {
+      parts.push(`${group.label} ${values.join(" · ")}`)
+    }
+    if (count === 4) {
+      break
+    }
+  }
+  return parts.join(" / ") || null
+}
+
+export async function getWeekPlayers(
+  ids: string[],
+  season: number,
+  week: number,
+): Promise<Map<string, WeekPlayer>> {
+  const players = new Map<string, WeekPlayer>()
+  if (!ids.length) {
+    return players
+  }
+  const db = await createClient()
+  if (!db || !(await db.auth.getClaims()).data?.claims) {
+    return players
+  }
+
+  const unique = [...new Set(ids)]
+  const batches: string[][] = []
+  for (let i = 0; i < unique.length; i += 100) {
+    batches.push(unique.slice(i, i + 100))
+  }
+  const [schedule, results] = await Promise.all([
+    db
+      .from("nfl_games")
+      .select("home,away,game_date,status")
+      .eq("season", season)
+      .eq("season_type", "regular")
+      .eq("week", week),
+    Promise.all(
+      batches.map((batch) =>
+        Promise.all([
+          db
+            .from("players")
+            .select("player_id,full_name,position,team")
+            .in("player_id", batch),
+          db
+            .from("player_week_stats")
+            .select("player_id,participation,team,opponent,stats")
+            .in("player_id", batch)
+            .eq("season", season)
+            .eq("season_type", "regular")
+            .eq("week", week),
+        ]),
+      ),
+    ),
+  ])
+  if (schedule.error) {
+    console.error("Weekly schedule failed", schedule.error)
+  }
+  const games = new Map<
+    string,
+    { opponent: string; venue: string; date: string | null }
+  >()
+  for (const { home, away, status, game_date } of schedule.data ?? []) {
+    if (/cancel|postpon/i.test(status ?? "")) {
+      continue
+    }
+    games.set(home, { opponent: away, venue: "vs", date: game_date })
+    games.set(away, { opponent: home, venue: "@", date: game_date })
+  }
+  for (const [index, [bios, logs]] of results.entries()) {
+    if (bios.error) {
+      console.error("Weekly player names failed", bios.error)
+    }
+    if (logs.error) {
+      console.error("Weekly stats failed", logs.error)
+    }
+    const names = new Map(bios.data?.map((row) => [row.player_id, row]))
+    const stats = new Map(logs.data?.map((row) => [row.player_id, row]))
+    for (const id of batches[index]) {
+      const bio = names.get(id)
+      const log = stats.get(id)
+      const team = log?.team ?? bio?.team ?? null
+      const position = bio?.position ?? null
+      const game = team ? games.get(team) : undefined
+      const opponent = log?.opponent ?? game?.opponent
+      const context =
+        log?.participation === "bye"
+          ? "Bye"
+          : [
+              log?.participation === "inactive" ? "Inactive" : null,
+              opponent ? `${game?.venue ?? "vs"} ${opponent}` : null,
+              game?.date,
+            ]
+              .filter(Boolean)
+              .join(" · ") || null
+      players.set(id, {
+        id,
+        name: bio?.full_name ?? `Player ${id}`,
+        position,
+        team,
+        context,
+        statLine: statLine(position, log?.stats),
+      })
+    }
+  }
+  return players
 }
 
 function seasonTypeOrder(type: SeasonType): number {

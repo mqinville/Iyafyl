@@ -383,8 +383,11 @@ export const PlayerCardDialog: FC = () => {
           }
         }}
         onCloseAutoFocus={(event) => {
-          if (!returnFocusRef.current?.isConnected) {
-            event.preventDefault()
+          event.preventDefault()
+          const trigger = returnFocusRef.current
+          if (trigger instanceof HTMLElement && trigger.isConnected) {
+            trigger.focus({ preventScroll: true })
+          } else {
             // After the next paint the reopen button exists (unless the last
             // tab was closed); otherwise fall back to the visible search.
             requestAnimationFrame(() => {
